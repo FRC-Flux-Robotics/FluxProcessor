@@ -85,6 +85,35 @@ public final class CandidateTuningAnalyzer {
       ShopStressGateMetrics shopStressGate,
       SystemHealthMetrics systemHealth)
       throws IOException {
+    return analyze(
+        runDir,
+        outRunDir,
+        inputRoot,
+        configDir,
+        activeRobotName,
+        allLogs,
+        battery,
+        swerveCorners,
+        mechanisms,
+        shopStressGate,
+        systemHealth,
+        Double.NaN);
+  }
+
+  public static CandidateTuningReview analyze(
+      Path runDir,
+      Path outRunDir,
+      Path inputRoot,
+      Path configDir,
+      String activeRobotName,
+      List<ParsedLog> allLogs,
+      BatteryMetrics battery,
+      List<CornerMetrics> swerveCorners,
+      List<MechanismMetrics> mechanisms,
+      ShopStressGateMetrics shopStressGate,
+      SystemHealthMetrics systemHealth,
+      double enabledDurationSec)
+      throws IOException {
     Path foundSnapshot = findTunedSnapshot(runDir, inputRoot);
     if (foundSnapshot == null) {
       return null;
@@ -121,7 +150,14 @@ public final class CandidateTuningAnalyzer {
     List<String> reasons = new ArrayList<>();
     String verdict =
         evaluateSafetyVerdict(
-            entries, battery, swerveCorners, mechanisms, shopStressGate, systemHealth, reasons);
+            entries,
+            battery,
+            swerveCorners,
+            mechanisms,
+            shopStressGate,
+            systemHealth,
+            enabledDurationSec,
+            reasons);
 
     String configDirArg =
         configDir != null ? quoteCliArg(configDir.toString()) : "<config-dir>";
@@ -386,6 +422,7 @@ public final class CandidateTuningAnalyzer {
       List<MechanismMetrics> mechanisms,
       ShopStressGateMetrics shopStressGate,
       SystemHealthMetrics systemHealth,
+      double enabledDurationSec,
       List<String> reasons) {
     boolean blocked = false;
     boolean warn = false;
@@ -518,6 +555,19 @@ public final class CandidateTuningAnalyzer {
                 systemHealth.loopP99Ms(),
                 systemHealth.loopPeriodMs()));
       }
+    }
+
+    if (swerveCorners == null || swerveCorners.isEmpty()) {
+      warn = true;
+      reasons.add("Incomplete telemetry: zero swerve-corner stator samples recorded.");
+    }
+    if (battery == null || !Double.isFinite(battery.minVoltage())) {
+      warn = true;
+      reasons.add("Incomplete telemetry: battery voltage is NaN / missing.");
+    }
+    if (!Double.isFinite(enabledDurationSec) || enabledDurationSec <= 0.0) {
+      warn = true;
+      reasons.add("Incomplete telemetry: robot enabled duration is 0.0 s.");
     }
 
     if (entries.isEmpty()) {

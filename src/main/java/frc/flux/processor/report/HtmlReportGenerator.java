@@ -50,7 +50,9 @@ public final class HtmlReportGenerator {
     String verdictBg =
         "CRITICAL".equals(r.overallVerdict())
             ? "#DC2626"
-            : ("WARN".equals(r.overallVerdict()) ? "#D97706" : "#16A34A");
+            : ("WARN".equals(r.overallVerdict())
+                ? "#D97706"
+                : ("NO DATA".equals(r.overallVerdict()) ? "#64748B" : "#16A34A"));
 
     sb.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n")
         .append("  <meta charset=\"UTF-8\">\n")
@@ -102,6 +104,7 @@ public final class HtmlReportGenerator {
         .append("    .pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 10px; }\n")
         .append("    .pill-pass { background: #DCFCE7; color: #166534; }\n")
         .append("    .pill-warn { background: #FEF3C7; color: #92400E; }\n")
+        .append("    .pill-nodata { background: #E2E8F0; color: #334155; }\n")
         .append("    .pill-fail { background: #FEE2E2; color: #991B1B; }\n")
         .append("    .btn-link { display: inline-block; background: var(--royal); color: #FFF; text-decoration: none; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }\n")
         .append("    .btn-link:hover { background: var(--flux-blue); }\n")
@@ -1144,6 +1147,7 @@ public final class HtmlReportGenerator {
         .append("    .pill { padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }\n")
         .append("    .pill-pass { background: #DCFCE7; color: #166534; }\n")
         .append("    .pill-warn { background: #FEF3C7; color: #92400E; }\n")
+        .append("    .pill-nodata { background: #E2E8F0; color: #334155; }\n")
         .append("    .pill-fail { background: #FEE2E2; color: #991B1B; }\n")
         .append(
             "    a.btn { background: #254BA0; color: #FFF; text-decoration: none; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; }\n")
@@ -1170,7 +1174,9 @@ public final class HtmlReportGenerator {
       String pill =
           "CRITICAL".equals(r.overallVerdict())
               ? "pill-fail"
-              : ("WARN".equals(r.overallVerdict()) ? "pill-warn" : "pill-pass");
+              : ("WARN".equals(r.overallVerdict())
+                  ? "pill-warn"
+                  : ("NO DATA".equals(r.overallVerdict()) ? "pill-nodata" : "pill-pass"));
       String safeRunDir = sanitizeRelativePath(r.runId());
       String safeVideoFile =
           r.fuelSim() != null ? sanitizeRelativePath(r.fuelSim().videoFileName()) : "";

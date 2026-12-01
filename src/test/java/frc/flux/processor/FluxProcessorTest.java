@@ -89,7 +89,8 @@ public final class FluxProcessorTest {
       testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates();
       testDigitalTwinCalibratorGyroSpinArmCosineR2GateAndPidProtection();
       testHtmlReportOfflineSafeAndXssClean();
-      System.out.println("ALL FLUX PROCESSOR TESTS PASSED (18/18)");
+      testNoTelemetryRunIsNoDataAndNeverReadyToPromote();
+      System.out.println("ALL FLUX PROCESSOR TESTS PASSED (19/19)");
     } finally {
       cleanupTempDirs();
     }
@@ -1651,6 +1652,178 @@ public final class FluxProcessorTest {
     assertTrue(
         html.contains("sim3dCanvas") && html.contains("sim3dFrames"),
         "Offline Canvas replay viewer must remain embedded in report.html");
+  }
+
+  public static void testNoTelemetryRunIsNoDataAndNeverReadyToPromote() throws Exception {
+    Path cfgDir = createSampleFluxFigDirectoryWithSwerveModules();
+    FluxFig tuningFig = FluxFig.load(cfgDir, "COMP_2027");
+    tuningFig.setMode(FluxFig.Mode.TUNING);
+    tuningFig.setOverride("COMP_2027", "maxSpeedMps", "4.10");
+    String cleanSnapshot = tuningFig.getEffectiveSnapshot();
+
+    // Case 1: Boot-crash / empty-drive log (0 swerve corners, enabled only).
+    Path emptyDriveDir = createTempDir("flux-pt13-empty-drive");
+    Files.writeString(
+        emptyDriveDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(emptyDriveDir.resolve("boot_crash.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      for (int i = 1; i <= 10; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.2);
+      }
+    }
+    RunAnalysisReport emptyDriveRep =
+        RunAnalyzer.analyzeRunDirectory(
+            emptyDriveDir, emptyDriveDir, emptyDriveDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        "NO DATA".equals(emptyDriveRep.overallVerdict()),
+        "Log with zero swerve corners must report NO DATA, got " + emptyDriveRep.overallVerdict());
+    assertTrue(
+        emptyDriveRep.keyAlerts().stream().noneMatch(a -> a.contains("All 4 swerve corners")),
+        "Zero-corner log must never claim all 4 swerve corners nominal: "
+            + emptyDriveRep.keyAlerts());
+    assertTrue(
+        emptyDriveRep.candidateTuning() != null
+            && "REVIEW_WARNINGS".equals(emptyDriveRep.candidateTuning().verdict()),
+        "Zero-corner log must return REVIEW_WARNINGS (never READY_TO_PROMOTE), got "
+            + emptyDriveRep.candidateTuning());
+
+    // Case 2: Enabled-flag-only log (NaN voltage + 0 swerve corners).
+    Path enabledOnlyDir = createTempDir("flux-pt13-enabled-only");
+    Files.writeString(
+        enabledOnlyDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(enabledOnlyDir.resolve("enabled_only.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      w.appendBoolean(eEnable, 100_000L, true);
+      w.appendBoolean(eEnable, 1_100_000L, false);
+    }
+    RunAnalysisReport enabledOnlyRep =
+        RunAnalyzer.analyzeRunDirectory(
+            enabledOnlyDir, enabledOnlyDir, enabledOnlyDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        "NO DATA".equals(enabledOnlyRep.overallVerdict()),
+        "Enabled-only log must report NO DATA, got " + enabledOnlyRep.overallVerdict());
+    assertTrue(
+        enabledOnlyRep.candidateTuning() != null
+            && "REVIEW_WARNINGS".equals(enabledOnlyRep.candidateTuning().verdict()),
+        "Enabled-only log must never be READY_TO_PROMOTE, got " + enabledOnlyRep.candidateTuning());
+
+    // Case 3: Disabled-only log (4 corners + finite voltage, but enabledDurationSec == 0).
+    Path disabledOnlyDir = createTempDir("flux-pt13-disabled-only");
+    Files.writeString(
+        disabledOnlyDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(disabledOnlyDir.resolve("disabled_only.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      for (int i = 1; i <= 15; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, false);
+        w.appendDouble(eVolt, ts, 12.3);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, 0.5);
+        }
+      }
+    }
+    RunAnalysisReport disabledOnlyRep =
+        RunAnalyzer.analyzeRunDirectory(
+            disabledOnlyDir,
+            disabledOnlyDir,
+            disabledOnlyDir,
+            cfgDir,
+            RobotProfile.COMP_2027,
+            false);
+    assertTrue(
+        "NO DATA".equals(disabledOnlyRep.overallVerdict()),
+        "Zero-enabled-time log must report NO DATA, got " + disabledOnlyRep.overallVerdict());
+    assertTrue(
+        disabledOnlyRep.candidateTuning() != null
+            && "REVIEW_WARNINGS".equals(disabledOnlyRep.candidateTuning().verdict()),
+        "Zero-enabled-time log must return REVIEW_WARNINGS, got "
+            + disabledOnlyRep.candidateTuning());
+
+    // Case 4: Missing battery voltage (4 corners + enabled > 0, but voltage is NaN).
+    Path noVoltDir = createTempDir("flux-pt13-no-voltage");
+    Files.writeString(
+        noVoltDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(noVoltDir.resolve("no_voltage.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      for (int i = 1; i <= 15; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, 25.0);
+        }
+      }
+    }
+    RunAnalysisReport noVoltRep =
+        RunAnalyzer.analyzeRunDirectory(
+            noVoltDir, noVoltDir, noVoltDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        "NO DATA".equals(noVoltRep.overallVerdict()),
+        "NaN-voltage log must report NO DATA, got " + noVoltRep.overallVerdict());
+    assertTrue(
+        noVoltRep.candidateTuning() != null
+            && "REVIEW_WARNINGS".equals(noVoltRep.candidateTuning().verdict()),
+        "NaN-voltage log must return REVIEW_WARNINGS, got " + noVoltRep.candidateTuning());
+
+    Path noDataHtml = emptyDriveDir.resolve("report.html");
+    HtmlReportGenerator.writeRunReport(emptyDriveRep, noDataHtml);
+    String htmlText = Files.readString(noDataHtml, StandardCharsets.UTF_8);
+    assertTrue(
+        htmlText.contains("VERDICT: NO DATA") && htmlText.contains("#64748B"),
+        "NO DATA HTML report must render neutral slate VERDICT: NO DATA badge");
+
+    // Case 5: Real roboRIO log with /FluxFig/EffectiveSnapshot (hydrates 4 corners via fromFluxFig)
+    // and valid enable+voltage, but zero in-window swerve samples: must NOT emit phantom all-zero
+    // PASS corners or return READY_TO_PROMOTE.
+    Path snapshotEmptyDir = createTempDir("flux-pt13-snapshot-empty-drive");
+    Files.writeString(
+        snapshotEmptyDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w =
+        new Writer(snapshotEmptyDir.resolve("snapshot_no_drive.wpilog"), "AdvantageKit")) {
+      int eSnap = w.startEntry("/RealOutputs/FluxFig/EffectiveSnapshot", "string", "", 0L);
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      w.appendString(eSnap, 100_000L, cleanSnapshot);
+      for (int i = 1; i <= 10; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.2);
+      }
+    }
+    RunAnalysisReport hydratedEmptyRep =
+        RunAnalyzer.analyzeRunDirectory(
+            snapshotEmptyDir,
+            snapshotEmptyDir,
+            snapshotEmptyDir,
+            cfgDir,
+            RobotProfile.AUTO,
+            false);
+    assertTrue(
+        hydratedEmptyRep.swerveCorners().isEmpty(),
+        "Zero-sample log with EffectiveSnapshot must emit 0 swerve corners, got "
+            + hydratedEmptyRep.swerveCorners().size());
+    assertTrue(
+        "NO DATA".equals(hydratedEmptyRep.overallVerdict()),
+        "Zero-sample log with EffectiveSnapshot must report NO DATA, got "
+            + hydratedEmptyRep.overallVerdict());
+    assertTrue(
+        hydratedEmptyRep.candidateTuning() != null
+            && "REVIEW_WARNINGS".equals(hydratedEmptyRep.candidateTuning().verdict()),
+        "Zero-sample log with EffectiveSnapshot must return REVIEW_WARNINGS, got "
+            + hydratedEmptyRep.candidateTuning());
   }
 
   private static Path createSampleFluxFigDirectoryWithSwerveModules() throws Exception {

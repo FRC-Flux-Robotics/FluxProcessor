@@ -176,7 +176,13 @@ public final class RunAnalyzer {
     List<String> alerts = new ArrayList<>();
     String overallVerdict =
         evaluateVerdictAndAlerts(
-            battery, swerveCorners, mechanisms, shopStressGate, systemHealth, alerts);
+            battery,
+            swerveCorners,
+            mechanisms,
+            shopStressGate,
+            systemHealth,
+            win.enabledDurationSec(),
+            alerts);
 
     CandidateTuningReview candidateTuning =
         CandidateTuningAnalyzer.analyze(
@@ -190,7 +196,8 @@ public final class RunAnalyzer {
             swerveCorners,
             mechanisms,
             shopStressGate,
-            systemHealth);
+            systemHealth,
+            win.enabledDurationSec());
 
     FuelSimMetrics fuelSimMetrics = null;
     if (writeMergedWpilog) {
@@ -596,6 +603,7 @@ public final class RunAnalyzer {
       List<MechanismMetrics> mechanisms,
       ShopStressGateMetrics shopStressGate,
       SystemHealthMetrics systemHealth,
+      double enabledDurationSec,
       List<String> alerts) {
     String overallVerdict = "PASS";
 
@@ -708,6 +716,26 @@ public final class RunAnalyzer {
       }
     }
 
+    List<String> missingTelemetry = new ArrayList<>();
+    if (swerveCorners == null || swerveCorners.isEmpty()) {
+      missingTelemetry.add("swerve corners");
+    }
+    if (battery == null || !Double.isFinite(battery.minVoltage())) {
+      missingTelemetry.add("battery voltage");
+    }
+    if (!Double.isFinite(enabledDurationSec) || enabledDurationSec <= 0.0) {
+      missingTelemetry.add("enabled time");
+    }
+    if (!missingTelemetry.isEmpty()) {
+      if ("PASS".equals(overallVerdict)) {
+        overallVerdict = "NO DATA";
+      }
+      alerts.add(
+          "Incomplete telemetry — missing "
+              + String.join(", ", missingTelemetry)
+              + " (cannot verify PASS).");
+    }
+
     if (alerts.isEmpty()) {
       String minVStr =
           Double.isFinite(battery.minVoltage())
@@ -720,7 +748,8 @@ public final class RunAnalyzer {
       alerts.add(
           String.format(
               Locale.US,
-              "All 4 swerve corners and %d mechanisms within nominal bounds (Min Battery %s, R_int %s).",
+              "All %d swerve corners and %d mechanisms within nominal bounds (Min Battery %s, R_int %s).",
+              swerveCorners.size(),
               mechanisms.size(),
               minVStr,
               rintStr));

@@ -38,6 +38,13 @@ public final class SwerveSymmetryAnalyzer {
       List<DoubleSample> sStator =
           RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.steerStatorTopic());
 
+      if (!hasInWindowSample(dStator, minTsUs, maxTsUs)
+          && !hasInWindowSample(dSupply, minTsUs, maxTsUs)
+          && !hasInWindowSample(dVel, minTsUs, maxTsUs)
+          && !hasInWindowSample(sStator, minTsUs, maxTsUs)) {
+        continue;
+      }
+
       double meanDStator = RunAnalyzer.meanAbsActive(dStator, 2.0, minTsUs, maxTsUs);
       double peakDStator = RunAnalyzer.maxAbs(dStator, minTsUs, maxTsUs);
       double meanDSupply = RunAnalyzer.meanAbsActive(dSupply, 1.0, minTsUs, maxTsUs);
@@ -63,17 +70,18 @@ public final class SwerveSymmetryAnalyzer {
     // Compute median of meanDriveStatorAmps across the 4 corners
     List<Double> means =
         rawCorners.stream().map(CornerMetrics::meanDriveStatorAmps).sorted().toList();
-    double medianMean =
+    double rawMedian =
         means.size() == 4
             ? 0.5 * (means.get(1) + means.get(2))
-            : (means.isEmpty() ? 1.0 : means.get(0));
-    if (medianMean < 1.0) {
-      medianMean = 1.0;
-    }
+            : (means.isEmpty() ? 0.0 : means.get(0));
+    double medianMean = Math.max(1.0, rawMedian);
 
     List<CornerMetrics> result = new ArrayList<>(rawCorners.size());
     for (CornerMetrics c : rawCorners) {
-      double asymPct = ((c.meanDriveStatorAmps() - medianMean) / medianMean) * 100.0;
+      double asymPct =
+          (rawMedian < 1.0 && c.meanDriveStatorAmps() < 1.0)
+              ? 0.0
+              : ((c.meanDriveStatorAmps() - medianMean) / medianMean) * 100.0;
       String status = "PASS";
       if (Math.abs(asymPct) > 35.0) {
         status = "FAIL";
@@ -95,5 +103,20 @@ public final class SwerveSymmetryAnalyzer {
               status));
     }
     return result;
+  }
+
+  private static boolean hasInWindowSample(
+      List<DoubleSample> samples, long minTsUs, long maxTsUs) {
+    if (samples == null || samples.isEmpty()) {
+      return false;
+    }
+    for (DoubleSample s : samples) {
+      if (s.timestampUs() >= minTsUs
+          && s.timestampUs() <= maxTsUs
+          && Double.isFinite(s.value())) {
+        return true;
+      }
+    }
+    return false;
   }
 }
