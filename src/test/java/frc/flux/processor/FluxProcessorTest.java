@@ -7,6 +7,8 @@ import frc.flux.processor.hoot.HootConverter;
 import frc.flux.processor.mcp.FluxMcpServer;
 import frc.flux.processor.model.RobotProfile;
 import frc.flux.processor.model.RunAnalysisReport;
+import frc.flux.processor.model.RunAnalysisReport.CornerSlipMetrics;
+import frc.flux.processor.model.RunAnalysisReport.DrivetrainDiagnostics;
 import frc.flux.processor.report.AutoSimVideoRenderer;
 import frc.flux.processor.report.HtmlReportGenerator;
 import frc.lib.fluxfig.FluxFig;
@@ -90,7 +92,10 @@ public final class FluxProcessorTest {
       testDigitalTwinCalibratorGyroSpinArmCosineR2GateAndPidProtection();
       testHtmlReportOfflineSafeAndXssClean();
       testNoTelemetryRunIsNoDataAndNeverReadyToPromote();
-      System.out.println("ALL FLUX PROCESSOR TESTS PASSED (19/19)");
+      testWarmupSpikesDoNotTriggerCriticalWhileSustainedPostWarmupDoes();
+      testZeroByteLogIsSkippedNotFatal();
+      testDrivetrainDiagnosticsSlipSysIdAndCanUtilization();
+      System.out.println("ALL FLUX PROCESSOR TESTS PASSED (22/22)");
     } finally {
       cleanupTempDirs();
     }
@@ -1824,6 +1829,446 @@ public final class FluxProcessorTest {
             && "REVIEW_WARNINGS".equals(hydratedEmptyRep.candidateTuning().verdict()),
         "Zero-sample log with EffectiveSnapshot must return REVIEW_WARNINGS, got "
             + hydratedEmptyRep.candidateTuning());
+  }
+
+  public static void testWarmupSpikesDoNotTriggerCriticalWhileSustainedPostWarmupDoes()
+      throws Exception {
+    Path cfgDir = createSampleFluxFigDirectoryWithSwerveModules();
+    FluxFig tuningFig = FluxFig.load(cfgDir, "COMP_2027");
+    tuningFig.setMode(FluxFig.Mode.TUNING);
+    tuningFig.setOverride("COMP_2027", "maxSpeedMps", "4.35");
+    String cleanSnapshot = tuningFig.getEffectiveSnapshot();
+
+    // Case (a): 2 warmup spikes (29.8ms, 24.2ms within 1.7s of enable) + 2.7ms steady state
+    Path warmupDir = createTempDir("flux-pt21-warmup-only");
+    Files.writeString(warmupDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(warmupDir.resolve("roborio_warmup.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      int eTotal = w.startEntry("/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
+      int eSched = w.startEntry("/RealOutputs/Performance/CommandSchedulerMs", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+
+      // First enable at 200ms -> warmup window is [0.2s, 2.2s); spikes at +0.2s and +1.5s.
+      for (int i = 1; i <= 25; i++) {
+        long tsUs = i * 200_000L;
+        w.appendBoolean(eEnable, tsUs, true);
+        w.appendDouble(eVolt, tsUs, 12.2);
+        double spikeMs = (i == 2) ? 29.8 : ((i == 9) ? 24.2 : 2.7);
+        w.appendDouble(eTotal, tsUs, spikeMs);
+        w.appendDouble(eSched, tsUs, spikeMs);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], tsUs, 24.0);
+        }
+      }
+    }
+    RunAnalysisReport warmupReport =
+        RunAnalyzer.analyzeRunDirectory(
+            warmupDir, warmupDir, warmupDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        warmupReport.systemHealth() != null
+            && warmupReport.systemHealth().watchDecisions().stream()
+                .noneMatch(d -> "CRITICAL".equals(d.severity())),
+        "Warmup-only spikes inside first 2.0s must not produce CRITICAL watch decisions: "
+            + (warmupReport.systemHealth() != null
+                ? warmupReport.systemHealth().watchDecisions()
+                : "null"));
+    assertTrue(
+        warmupReport.systemHealth().firstEnablePeakMs() >= 29.0
+            && warmupReport.systemHealth().loopMaxMs() < 5.0,
+        "Expected firstEnablePeakMs ~29.8ms preserved while steady loopMaxMs ~2.7ms, got first="
+            + warmupReport.systemHealth().firstEnablePeakMs()
+            + ", max="
+            + warmupReport.systemHealth().loopMaxMs());
+    assertTrue(
+        warmupReport.candidateTuning() != null
+            && !"DO_NOT_PROMOTE".equals(warmupReport.candidateTuning().verdict()),
+        "Warmup-only spikes must not trigger DO_NOT_PROMOTE, got " + warmupReport.candidateTuning());
+
+    // Case (b): >= 3 samples > 16ms after 2.0s post-enable DOES trigger CRITICAL + DO_NOT_PROMOTE.
+    Path sustainedDir = createTempDir("flux-pt21-sustained-critical");
+    Files.writeString(
+        sustainedDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w = new Writer(sustainedDir.resolve("roborio_sustained.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      int eTotal = w.startEntry("/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
+      int eSched = w.startEntry("/RealOutputs/Performance/CommandSchedulerMs", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+
+      for (int i = 1; i <= 25; i++) {
+        long tsUs = i * 200_000L;
+        w.appendBoolean(eEnable, tsUs, true);
+        w.appendDouble(eVolt, tsUs, 12.2);
+        boolean sustainedOverrun = (i == 16 || i == 18 || i == 20); // >= 3.2s (> 2.0s post-enable)
+        double loopMs = sustainedOverrun ? 21.5 : 3.2;
+        double schedMs = sustainedOverrun ? 18.4 : 2.1;
+        w.appendDouble(eTotal, tsUs, loopMs);
+        w.appendDouble(eSched, tsUs, schedMs);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], tsUs, 24.0);
+        }
+      }
+    }
+    RunAnalysisReport sustainedReport =
+        RunAnalyzer.analyzeRunDirectory(
+            sustainedDir, sustainedDir, sustainedDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        sustainedReport.systemHealth() != null
+            && sustainedReport.systemHealth().watchDecisions().stream()
+                .anyMatch(d -> "CRITICAL".equals(d.severity())),
+        "Sustained >= 3 post-warmup trace samples > 16ms must trigger CRITICAL: "
+            + (sustainedReport.systemHealth() != null
+                ? sustainedReport.systemHealth().watchDecisions()
+                : "null"));
+    assertTrue(
+        "CRITICAL".equals(sustainedReport.overallVerdict()),
+        "Expected overallVerdict=CRITICAL for sustained steady-state overruns, got "
+            + sustainedReport.overallVerdict());
+    assertTrue(
+        sustainedReport.candidateTuning() != null
+            && "DO_NOT_PROMOTE".equals(sustainedReport.candidateTuning().verdict()),
+        "Expected DO_NOT_PROMOTE for sustained steady-state CRITICAL overruns, got "
+            + sustainedReport.candidateTuning());
+
+    // Case (c): Even a SINGLE 120 ms post-warmup Performance/TotalLoopMs stall must trigger
+    // CRITICAL (never hidden by sustained-sample trace filtering).
+    Path singleStallDir = createTempDir("flux-pt21-single-stall");
+    Files.writeString(
+        singleStallDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    try (Writer w =
+        new Writer(singleStallDir.resolve("roborio_single_stall.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      int eTotal = w.startEntry("/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
+      int eSched = w.startEntry("/RealOutputs/Performance/CommandSchedulerMs", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      for (int i = 1; i <= 250; i++) {
+        long tsUs = i * 50_000L; // 0.05 s .. 12.50 s (210 post-warmup samples >= 2.05 s)
+        w.appendBoolean(eEnable, tsUs, true);
+        w.appendDouble(eVolt, tsUs, 12.2);
+        w.appendDouble(eTotal, tsUs, (i == 150) ? 120.0 : 2.7);
+        w.appendDouble(eSched, tsUs, 2.1);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], tsUs, 24.0);
+        }
+      }
+    }
+    RunAnalysisReport singleStallReport =
+        RunAnalyzer.analyzeRunDirectory(
+            singleStallDir, singleStallDir, singleStallDir, cfgDir, RobotProfile.COMP_2027, false);
+    assertTrue(
+        singleStallReport.systemHealth() != null
+            && singleStallReport.systemHealth().loopMaxMs() >= 120.0
+            && singleStallReport.systemHealth().watchDecisions().stream()
+                .anyMatch(d -> "CRITICAL".equals(d.severity())),
+        "Single 120ms post-warmup TotalLoopMs stall must trigger CRITICAL: "
+            + singleStallReport.systemHealth());
+    assertTrue(
+        "CRITICAL".equals(singleStallReport.overallVerdict()),
+        "Expected CRITICAL verdict for single 120ms post-warmup stall, got "
+            + singleStallReport.overallVerdict());
+  }
+
+  public static void testZeroByteLogIsSkippedNotFatal() throws Exception {
+    // Part (a): Run folder containing a 0-byte .wpilog beside a valid .wpilog succeeds and raises
+    // verdict to WARN (never PASS).
+    Path mixedRun = createTempDir("flux-pt23-mixed-run");
+    Files.write(mixedRun.resolve("zero_byte.wpilog"), new byte[0]);
+    writeMinimalValidDrivetrainLog(mixedRun.resolve("valid_drive.wpilog"), false);
+
+    RunAnalysisReport mixedAnalysis =
+        RunAnalyzer.analyzeRunDirectory(mixedRun, RobotProfile.CHASSIS_3, false);
+    assertTrue(
+        "WARN".equals(mixedAnalysis.overallVerdict()),
+        "Mixed run with skipped corrupt .wpilog must raise verdict from PASS to WARN, got "
+            + mixedAnalysis.overallVerdict());
+    assertTrue(
+        mixedAnalysis.keyAlerts().stream()
+            .anyMatch(a -> a.contains("Skipped unreadable .wpilog: zero_byte.wpilog")),
+        "Mixed analysis alerts must include skipped unreadable .wpilog warning: "
+            + mixedAnalysis.keyAlerts());
+
+    Path outMixed = createTempDir("flux-pt23-mixed-out");
+    int mixedCode =
+        FluxProcessorMain.runCli(
+            new String[] {mixedRun.toString(), "--out", outMixed.toString(), "--no-merge"});
+    assertTrue(mixedCode == 0, "Expected exit code 0 when valid .wpilog exists beside 0-byte file");
+    Path mixedReportHtml = outMixed.resolve(mixedRun.getFileName()).resolve("report.html");
+    assertTrue(Files.isRegularFile(mixedReportHtml), "Expected report.html generated for mixed run");
+    String mixedHtml = Files.readString(mixedReportHtml, StandardCharsets.UTF_8);
+    assertTrue(
+        mixedHtml.contains("Skipped unreadable .wpilog: zero_byte.wpilog")
+            && mixedHtml.contains("WARN"),
+        "report.html must surface WARN verdict and skipped 0-byte .wpilog warning");
+
+    // Part (b): Batch folder with Run A (0-byte only) and Run B (valid) exits 0 and writes Run B.
+    Path batchRoot = createTempDir("flux-pt23-batch");
+    Path runA = batchRoot.resolve("run_a_corrupt");
+    Path runB = batchRoot.resolve("run_b_valid");
+    Files.createDirectories(runA);
+    Files.createDirectories(runB);
+    Files.write(runA.resolve("truncated.wpilog"), new byte[0]);
+    writeMinimalValidDrivetrainLog(runB.resolve("good.wpilog"), false);
+
+    Path batchOut = createTempDir("flux-pt23-batch-out");
+    int batchCode =
+        FluxProcessorMain.runCli(
+            new String[] {batchRoot.toString(), "--out", batchOut.toString(), "--no-merge"});
+    assertTrue(batchCode == 0, "Batch with one valid run must exit 0 even when another fails");
+    assertTrue(
+        Files.isRegularFile(batchOut.resolve("run_b_valid").resolve("report.html"))
+            && Files.isRegularFile(batchOut.resolve("runs-index.html")),
+        "Batch must write report.html for valid run_b_valid and runs-index.html");
+    assertTrue(
+        !Files.exists(batchOut.resolve("run_a_corrupt").resolve("report.html")),
+        "Failed run_a_corrupt must not emit a bogus report.html");
+
+    // Part (c): Batch where zero runs succeed must exit non-zero.
+    Path allBadRoot = createTempDir("flux-pt23-all-bad");
+    Path onlyBad = allBadRoot.resolve("run_bad");
+    Files.createDirectories(onlyBad);
+    Files.write(onlyBad.resolve("empty.wpilog"), new byte[0]);
+    Path allBadOut = createTempDir("flux-pt23-all-bad-out");
+    int allBadCode =
+        FluxProcessorMain.runCli(
+            new String[] {allBadRoot.toString(), "--out", allBadOut.toString(), "--no-merge"});
+    assertTrue(allBadCode != 0, "Batch with zero readable runs must return non-zero exit code");
+  }
+
+  public static void testDrivetrainDiagnosticsSlipSysIdAndCanUtilization() throws Exception {
+    // Part (a): Signals absent -> truthful NO DATA
+    Path emptyDiagRun = createTempDir("flux-diag-nodata");
+    try (Writer w = new Writer(emptyDiagRun.resolve("minimal.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
+      for (int i = 1; i <= 10; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.4);
+      }
+    }
+    RunAnalysisReport noDataReport =
+        RunAnalyzer.analyzeRunDirectory(emptyDiagRun, RobotProfile.CHASSIS_3, false);
+    DrivetrainDiagnostics noDataDd = noDataReport.drivetrainDiagnostics();
+    assertTrue(
+        noDataDd != null
+            && !noDataDd.slipDataPresent()
+            && noDataDd.slipSampleCount() == 0
+            && !noDataDd.wheelRadiusPresent()
+            && noDataDd.sysIdRoutines().isEmpty()
+            && !noDataDd.canDataPresent()
+            && "NO DATA".equals(noDataDd.canStatus()),
+        "Absent drivetrain diagnostics signals must report NO DATA, got " + noDataDd);
+    Path noDataHtml = emptyDiagRun.resolve("report.html");
+    HtmlReportGenerator.writeRunReport(noDataReport, noDataHtml);
+    String noDataHtmlText = Files.readString(noDataHtml, StandardCharsets.UTF_8);
+    assertTrue(
+        noDataHtmlText.contains("Drivetrain Wheel-Slip, SysId &amp; CAN Bus Diagnostics")
+            && noDataHtmlText.contains("NO DATA"),
+        "Offline HTML must render NO DATA drivetrain diagnostics card cleanly");
+
+    // Part (b): Slip tracking, SysId, WheelRadius, and CAN >= 60% WARN
+    Path richRun = createTempDir("flux-diag-rich");
+    writeMinimalValidDrivetrainLog(richRun.resolve("chassis3_bringup.wpilog"), true);
+    RunAnalysisReport richReport =
+        RunAnalyzer.analyzeRunDirectory(richRun, RobotProfile.CHASSIS_3, false);
+    DrivetrainDiagnostics dd = richReport.drivetrainDiagnostics();
+    assertTrue(dd != null && dd.slipDataPresent(), "Expected slip tracking data present");
+    assertTrue(
+        dd.slipSampleCount() > 0
+            && Double.isFinite(dd.overallRmsErrorMps())
+            && dd.overallRmsErrorMps() > 0.30
+            && dd.peakSpeedErrorMps() >= 0.85
+            && dd.highSlipEventCount() > 0,
+        "Expected wheel-slip RMS/peak/high-slip detected, got " + dd);
+    CornerSlipMetrics frSlip =
+        dd.corners().stream()
+            .filter(c -> "FR".equals(c.corner()))
+            .findFirst()
+            .orElseThrow();
+    CornerSlipMetrics flSlip =
+        dd.corners().stream()
+            .filter(c -> "FL".equals(c.corner()))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(
+        frSlip.highSlipEventCount() > 0 && flSlip.highSlipEventCount() == 0,
+        "Only high-error + >=35A FR corner should increment highSlipEventCount: fl="
+            + flSlip
+            + ", fr="
+            + frSlip);
+    assertTrue(
+        dd.wheelRadiusPresent()
+            && Math.abs(dd.wheelRadiusLatestMeters() - 0.0516) < 1e-6
+            && Math.abs(dd.wheelRadiusMedianMeters() - 0.0514) < 1e-6,
+        "Expected wheel radius characterization parsed accurately, got " + dd);
+    assertTrue(
+        dd.sysIdRoutines().size() == 1
+            && "Translation".equals(dd.sysIdRoutines().get(0).routineName())
+            && Math.abs(dd.sysIdRoutines().get(0).peakVolts() - 4.0) < 1e-6,
+        "Expected SysId Translation summary parsed from Drive/SysIdDriveVolts, got "
+            + dd.sysIdRoutines());
+    assertTrue(
+        dd.canDataPresent()
+            && Math.abs(dd.canBusPeakPct() - 64.5) < 1e-6
+            && dd.canTxFullMax() == 1L
+            && "WARN".equals(dd.canStatus()),
+        "Expected CAN bus >= 60% / TxFull > 0 flagged WARN, got " + dd);
+    assertTrue(
+        "WARN".equals(richReport.overallVerdict())
+            && richReport.keyAlerts().stream().anyMatch(a -> a.contains("CAN bus")),
+        "Expected CAN warning surfaced in verdict/alerts: " + richReport.keyAlerts());
+
+    Path richHtmlPath = richRun.resolve("report.html");
+    HtmlReportGenerator.writeRunReport(richReport, richHtmlPath);
+    String richHtml = Files.readString(richHtmlPath, StandardCharsets.UTF_8);
+    assertTrue(
+        richHtml.contains("0.05160 m")
+            && richHtml.contains("Translation")
+            && richHtml.contains("64.5%")
+            && !richHtml.contains("https://fonts.googleapis.com"),
+        "Expected offline HTML report to render drivetrain slip, wheel radius, SysId, and CAN metrics");
+
+    // Part (c): Isolated CAN utilization 64.5% with TxFull=0 and BusOff=0 must flag WARN.
+    Path canOnlyRun = createTempDir("flux-diag-can-warn");
+    try (Writer w = new Writer(canOnlyRun.resolve("can_warn.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      int eCanPct = w.startEntry("/RealOutputs/Drive/CanBusUtilizationPct", "double", "", 0L);
+      int eRioCanPct = w.startEntry("/RealOutputs/Drive/RioCanUtilizationPct", "double", "", 0L);
+      int eBusOff = w.startEntry("/RealOutputs/Drive/CanBusOffCount", "int64", "", 0L);
+      int eTxFull = w.startEntry("/RealOutputs/Drive/CanBusTxFullCount", "int64", "", 0L);
+      for (int i = 1; i <= 10; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.3);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, 22.0);
+        }
+        w.appendDouble(eCanPct, ts, i == 10 ? 64.5 : 30.0);
+        w.appendDouble(eRioCanPct, ts, 15.0);
+        w.appendInt64(eBusOff, ts, 0L);
+        w.appendInt64(eTxFull, ts, 0L);
+      }
+    }
+    RunAnalysisReport canOnlyReport =
+        RunAnalyzer.analyzeRunDirectory(canOnlyRun, RobotProfile.CHASSIS_3, false);
+    assertTrue(
+        canOnlyReport.drivetrainDiagnostics() != null
+            && canOnlyReport.drivetrainDiagnostics().canDataPresent()
+            && canOnlyReport.drivetrainDiagnostics().canTxFullMax() == 0L
+            && canOnlyReport.drivetrainDiagnostics().canBusOffMax() == 0L
+            && "WARN".equals(canOnlyReport.drivetrainDiagnostics().canStatus()),
+        "Expected CAN utilization 64.5% alone (TxFull=0, BusOff=0) to flag WARN, got "
+            + canOnlyReport.drivetrainDiagnostics());
+    assertTrue(
+        "WARN".equals(canOnlyReport.overallVerdict()),
+        "Expected overallVerdict=WARN for CAN utilization 64.5%, got "
+            + canOnlyReport.overallVerdict());
+  }
+
+  private static void writeMinimalValidDrivetrainLog(Path logPath, boolean includeRichDiagnostics)
+      throws IOException {
+    try (Writer w = new Writer(logPath, "AdvantageKit")) {
+      w.registerStandardGeometrySchemas(0L);
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int[] eStator = new int[4];
+      int[] eVel = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+        eVel[m] = w.startEntry("/Drive/Module" + m + "/DriveVelocityRadPerSec", "double", "", 0L);
+      }
+      int eSetpoints =
+          w.startEntry("/RealOutputs/Drive/Setpoints", "struct:SwerveModuleState[]", "", 0L);
+      int eMeasured =
+          w.startEntry("/RealOutputs/Drive/MeasuredStates", "struct:SwerveModuleState[]", "", 0L);
+      int eSysIdState =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/SysIdTranslationState", "string", "", 0L)
+              : -1;
+      int eSysIdVolts =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/SysIdDriveVolts", "double", "", 0L)
+              : -1;
+      int eRadius =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/WheelRadiusCharacterizationMeters", "double", "", 0L)
+              : -1;
+      int eGyroDelta =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/WheelRadiusGyroDeltaRad", "double", "", 0L)
+              : -1;
+      int eWheelDelta =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/WheelRadiusAvgWheelDeltaRad", "double", "", 0L)
+              : -1;
+      int eCanPct =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/CanBusUtilizationPct", "double", "", 0L)
+              : -1;
+      int eRioCanPct =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/RioCanUtilizationPct", "double", "", 0L)
+              : -1;
+      int eBusOff =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/CanBusOffCount", "int64", "", 0L)
+              : -1;
+      int eTxFull =
+          includeRichDiagnostics
+              ? w.startEntry("/RealOutputs/Drive/CanBusTxFullCount", "int64", "", 0L)
+              : -1;
+
+      for (int i = 1; i <= 10; i++) {
+        long ts = i * 200_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.2);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, (includeRichDiagnostics && m == 1) ? 48.0 : 22.0);
+          w.appendDouble(eVel[m], ts, 45.0);
+        }
+        if (includeRichDiagnostics) {
+          w.appendSwerveModuleStateArray(
+              eSetpoints, ts, new double[] {3.0, 0.0, 3.0, 0.0, 3.0, 0.0, 3.0, 0.0});
+          w.appendSwerveModuleStateArray(
+              eMeasured, ts, new double[] {2.95, 0.0, 2.10, 0.0, 2.90, 0.0, 2.95, 0.0});
+          w.appendString(eSysIdState, ts, i <= 5 ? "quasistatic-forward" : "none");
+          if (i <= 5) {
+            w.appendDouble(eSysIdVolts, ts, i == 5 ? 4.0 : 2.0);
+          }
+          if (i == 6 || i == 7 || i == 8) {
+            double rad = (i == 6) ? 0.0512 : ((i == 7) ? 0.0514 : 0.0516);
+            w.appendDouble(eRadius, ts, rad);
+            w.appendDouble(eGyroDelta, ts, 6.28);
+            w.appendDouble(eWheelDelta, ts, 48.0);
+          }
+          w.appendDouble(eCanPct, ts, i == 10 ? 64.5 : 32.0);
+          w.appendDouble(eRioCanPct, ts, i == 10 ? 22.0 : 18.0);
+          w.appendInt64(eBusOff, ts, 0L);
+          w.appendInt64(eTxFull, ts, i == 10 ? 1L : 0L);
+        }
+      }
+    }
   }
 
   private static Path createSampleFluxFigDirectoryWithSwerveModules() throws Exception {

@@ -6,6 +6,7 @@ import frc.flux.processor.model.RunAnalysisReport.BatteryMetrics;
 import frc.flux.processor.model.RunAnalysisReport.CameraSnapshotRef;
 import frc.flux.processor.model.RunAnalysisReport.CandidateTuningReview;
 import frc.flux.processor.model.RunAnalysisReport.CornerMetrics;
+import frc.flux.processor.model.RunAnalysisReport.DrivetrainDiagnostics;
 import frc.flux.processor.model.RunAnalysisReport.ElevatorCycleEvent;
 import frc.flux.processor.model.RunAnalysisReport.FuelSimMetrics;
 import frc.flux.processor.model.RunAnalysisReport.MechanismMetrics;
@@ -92,8 +93,24 @@ public final class RunAnalyzer {
     }
 
     List<ParsedLog> allLogs = new ArrayList<>();
+    List<String> skippedLogWarnings = new ArrayList<>();
     for (Path p : wpilogs) {
-      allLogs.add(FluxWpiLogCodec.read(p));
+      try {
+        allLogs.add(FluxWpiLogCodec.read(p));
+      } catch (IOException | IllegalArgumentException ex) {
+        String reason =
+            (ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : ex.getClass().getSimpleName();
+        skippedLogWarnings.add(
+            "Skipped unreadable .wpilog: " + p.getFileName() + " (" + reason + ")");
+      }
+    }
+    if (allLogs.isEmpty()) {
+      throw new IOException(
+          "No readable .wpilog files found in "
+              + runDir
+              + (skippedLogWarnings.isEmpty() ? "" : ": " + String.join("; ", skippedLogWarnings)));
     }
 
     profile = RobotProfile.resolveForLogs(profile, allLogs, runDir);
@@ -172,6 +189,9 @@ public final class RunAnalyzer {
     SystemHealthMetrics systemHealth =
         SystemHealthWatchAnalyzer.analyze(
             runDir, allLogs, win.t0Us(), win.windowEndUs(), win.firstEnableUs());
+    DrivetrainDiagnostics drivetrainDiagnostics =
+        DrivetrainDiagnosticsAnalyzer.analyze(
+            profile, allLogs, driveLog, win.t0Us(), win.windowEndUs());
 
     List<String> alerts = new ArrayList<>();
     String overallVerdict =
@@ -181,7 +201,9 @@ public final class RunAnalyzer {
             mechanisms,
             shopStressGate,
             systemHealth,
+            drivetrainDiagnostics,
             win.enabledDurationSec(),
+            skippedLogWarnings,
             alerts);
 
     CandidateTuningReview candidateTuning =
@@ -250,7 +272,8 @@ public final class RunAnalyzer {
         elevatorCycles,
         cameraSnapshots,
         fuelSimMetrics,
-        candidateTuning);
+        candidateTuning,
+        drivetrainDiagnostics);
   }
 
   private record MatchWindowContext(
@@ -603,9 +626,15 @@ public final class RunAnalyzer {
       List<MechanismMetrics> mechanisms,
       ShopStressGateMetrics shopStressGate,
       SystemHealthMetrics systemHealth,
+      DrivetrainDiagnostics drivetrainDiagnostics,
       double enabledDurationSec,
+      List<String> skippedLogWarnings,
       List<String> alerts) {
     String overallVerdict = "PASS";
+    if (skippedLogWarnings != null && !skippedLogWarnings.isEmpty()) {
+      overallVerdict = "WARN";
+      alerts.addAll(skippedLogWarnings);
+    }
 
     if ((Double.isFinite(battery.minVoltage()) && battery.minVoltage() < BROWNOUT_CRIT_VOLTS)
         || battery.enableDropouts() > 0) {
@@ -714,6 +743,24 @@ public final class RunAnalyzer {
                 wd.anomalySummary(),
                 wd.actionableDecision()));
       }
+    }
+
+    if (drivetrainDiagnostics != null && "WARN".equals(drivetrainDiagnostics.canStatus())) {
+      if ("PASS".equals(overallVerdict)) {
+        overallVerdict = "WARN";
+      }
+      alerts.add(
+          String.format(
+              Locale.US,
+              "CAN bus utilization / error warning (Swerve peak=%.1f%%, RIO peak=%.1f%%, BusOff=%d, TxFull=%d).",
+              Double.isFinite(drivetrainDiagnostics.canBusPeakPct())
+                  ? drivetrainDiagnostics.canBusPeakPct()
+                  : 0.0,
+              Double.isFinite(drivetrainDiagnostics.rioCanPeakPct())
+                  ? drivetrainDiagnostics.rioCanPeakPct()
+                  : 0.0,
+              drivetrainDiagnostics.canBusOffMax(),
+              drivetrainDiagnostics.canTxFullMax()));
     }
 
     List<String> missingTelemetry = new ArrayList<>();

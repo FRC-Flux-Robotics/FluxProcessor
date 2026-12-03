@@ -224,6 +224,7 @@ public final class FluxProcessorMain {
           "==========================================================================================");
 
       List<RunAnalysisReport> reports = new ArrayList<>();
+      int failedRuns = 0;
       for (Path runDir : runDirs) {
         Path targetRunOut;
         if (outputDir.equals(inputDir)) {
@@ -234,10 +235,24 @@ public final class FluxProcessorMain {
           targetRunOut = outputDir.resolve(runDir.getFileName());
         }
         Files.createDirectories(targetRunOut);
-        HootConverter.convertDirectoryIfNeeded(runDir, targetRunOut, owletPath);
-        RunAnalysisReport report =
-            RunAnalyzer.analyzeRunDirectory(
-                runDir, targetRunOut, inputDir, configDir, profile, writeMerged);
+
+        final RunAnalysisReport report;
+        try {
+          HootConverter.convertDirectoryIfNeeded(runDir, targetRunOut, owletPath);
+          report =
+              RunAnalyzer.analyzeRunDirectory(
+                  runDir, targetRunOut, inputDir, configDir, profile, writeMerged);
+        } catch (IOException | IllegalArgumentException ex) {
+          failedRuns++;
+          String reason =
+              (ex.getMessage() != null && !ex.getMessage().isBlank())
+                  ? ex.getMessage()
+                  : ex.getClass().getSimpleName();
+          System.err.println(
+              " [WARN] Skipping unreadable run '" + runDir.getFileName() + "': " + reason);
+          continue;
+        }
+
         reports.add(report);
 
         Path htmlPath = targetRunOut.resolve("report.html");
@@ -273,7 +288,18 @@ public final class FluxProcessorMain {
             fuelSimStr,
             htmlPath);
 
+        for (String alert : report.keyAlerts()) {
+          if (alert.startsWith("Skipped unreadable .wpilog:")) {
+            System.out.println("   [WARN] " + alert);
+          }
+        }
         printCandidateTuningSummary(report.candidateTuning());
+      }
+
+      if (reports.isEmpty()) {
+        System.err.println(
+            "Error: Zero valid runs produced a report (skipped/failed runs=" + failedRuns + ").");
+        return 1;
       }
 
       HtmlReportGenerator.writeBatchSummary(reports, outputDir);

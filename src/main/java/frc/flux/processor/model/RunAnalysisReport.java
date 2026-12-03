@@ -32,7 +32,69 @@ public record RunAnalysisReport(
     List<ElevatorCycleEvent> elevatorCycles,
     List<CameraSnapshotRef> cameraSnapshots,
     FuelSimMetrics fuelSim,
-    CandidateTuningReview candidateTuning) {
+    CandidateTuningReview candidateTuning,
+    DrivetrainDiagnostics drivetrainDiagnostics) {
+
+  public RunAnalysisReport(
+      String runId,
+      String robotName,
+      String matchType,
+      String allianceStation,
+      boolean isFmsMatch,
+      String namedBattery,
+      String gitSha,
+      String configSha,
+      String videoUrl,
+      double videoOffsetSeconds,
+      double totalDurationSec,
+      double enabledDurationSec,
+      double totalDistanceMeters,
+      double peakSpeedMps,
+      String overallVerdict,
+      List<String> keyAlerts,
+      BatteryMetrics battery,
+      List<CornerMetrics> swerveCorners,
+      List<MechanismMetrics> mechanisms,
+      List<ShotEvent> shots,
+      List<VoiceCorrelation> voiceCorrelations,
+      List<TimelinePoint> timeline,
+      SystemHealthMetrics systemHealth,
+      ShopStressGateMetrics shopStressGate,
+      List<ElevatorCycleEvent> elevatorCycles,
+      List<CameraSnapshotRef> cameraSnapshots,
+      FuelSimMetrics fuelSim,
+      CandidateTuningReview candidateTuning) {
+    this(
+        runId,
+        robotName,
+        matchType,
+        allianceStation,
+        isFmsMatch,
+        namedBattery,
+        gitSha,
+        configSha,
+        videoUrl,
+        videoOffsetSeconds,
+        totalDurationSec,
+        enabledDurationSec,
+        totalDistanceMeters,
+        peakSpeedMps,
+        overallVerdict,
+        keyAlerts,
+        battery,
+        swerveCorners,
+        mechanisms,
+        shots,
+        voiceCorrelations,
+        timeline,
+        systemHealth,
+        shopStressGate,
+        elevatorCycles,
+        cameraSnapshots,
+        fuelSim,
+        candidateTuning,
+        null);
+  }
 
   public RunAnalysisReport(
       String runId,
@@ -467,4 +529,43 @@ public record RunAnalysisReport(
       List<String> verdictReasons,
       List<TuningDiffEntry> entries,
       String promoteCommand) {}
+
+  /** Per-corner wheel speed tracking and high-current slip diagnostics. */
+  public record CornerSlipMetrics(
+      String corner,
+      int sampleCount,
+      double rmsErrorMps,
+      double peakErrorMps,
+      int highSlipEventCount) {}
+
+  /** Summary of a single {@code SysIdRoutine} sweep recorded in {@code .wpilog}. */
+  public record SysIdRoutineSummary(
+      String routineName, String statesSeen, int sampleCount, double peakVolts) {}
+
+  /**
+   * Consolidated concrete-floor and bring-up drivetrain diagnostics: wheel-slip tracking ({@code
+   * Drive/Setpoints} vs {@code Drive/MeasuredStates}), {@code SysId} / {@code
+   * WheelRadiusCharacterization}, and roboRIO / CANivore bus utilization.
+   */
+  public record DrivetrainDiagnostics(
+      boolean slipDataPresent,
+      int slipSampleCount,
+      double overallRmsErrorMps,
+      double peakSpeedErrorMps,
+      int highSlipEventCount,
+      List<CornerSlipMetrics> corners,
+      List<SysIdRoutineSummary> sysIdRoutines,
+      boolean wheelRadiusPresent,
+      double wheelRadiusLatestMeters,
+      double wheelRadiusMedianMeters,
+      double wheelRadiusGyroDeltaRad,
+      double wheelRadiusAvgWheelDeltaRad,
+      boolean canDataPresent,
+      double canBusAvgPct,
+      double canBusPeakPct,
+      double rioCanAvgPct,
+      double rioCanPeakPct,
+      long canBusOffMax,
+      long canTxFullMax,
+      String canStatus) {}
 }

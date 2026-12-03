@@ -25,6 +25,9 @@ import java.util.stream.Stream;
  */
 public final class SystemHealthWatchAnalyzer {
 
+  private static final long STEADY_STATE_WARMUP_US = 2_000_000L;
+  private static final int MIN_SUSTAINED_STEADY_SAMPLES = 3;
+
   private SystemHealthWatchAnalyzer() {}
 
   public static SystemHealthMetrics analyze(
@@ -38,32 +41,76 @@ public final class SystemHealthWatchAnalyzer {
       }
     }
 
+    long steadyStartUs =
+        (firstEnableUs > 0L) ? Math.max(t0Us, firstEnableUs + STEADY_STATE_WARMUP_US) : t0Us;
+    boolean hasPostWarmupWindow =
+        firstEnableUs > 0L
+            && windowEndUs >= steadyStartUs
+            && hasAnyTimingSampleInWindow(allLogs, steadyStartUs, windowEndUs);
+    long steadyEvalStartUs = hasPostWarmupWindow ? steadyStartUs : t0Us;
+
     List<Double> totalLoopSamples =
-        samplesFromTopicSuffix(allLogs, "Performance/TotalLoopMs", t0Us, windowEndUs);
+        samplesFromTopicSuffix(allLogs, "Performance/TotalLoopMs", steadyEvalStartUs, windowEndUs);
     if (totalLoopSamples.isEmpty()) {
       totalLoopSamples =
-          samplesFromTopicSuffix(allLogs, "LoggedRobot/FullCycleMS", t0Us, windowEndUs);
+          samplesFromTopicSuffix(allLogs, "LoggedRobot/FullCycleMS", steadyEvalStartUs, windowEndUs);
     }
     double wpiLoopMedianMs = percentile(totalLoopSamples, 0.50);
     double wpiLoopP99Ms = percentile(totalLoopSamples, 0.99);
     double wpiTotalLoopMaxMs = maxOf(totalLoopSamples);
+
     double wpiFirstEnablePeakMs =
         firstEnableUs > 0L
             ? maxFromTopicSuffix(
-                allLogs, "Performance/TotalLoopMs", firstEnableUs, firstEnableUs + 500_000L)
+                allLogs,
+                "Performance/TotalLoopMs",
+                firstEnableUs,
+                firstEnableUs + STEADY_STATE_WARMUP_US)
             : 0.0;
+    if (wpiFirstEnablePeakMs <= 0.0 && firstEnableUs > 0L) {
+      wpiFirstEnablePeakMs =
+          maxFromTopicSuffix(
+              allLogs,
+              "LoggedRobot/FullCycleMS",
+              firstEnableUs,
+              firstEnableUs + STEADY_STATE_WARMUP_US);
+    }
 
     double wpiPhoenixSignalsMaxMs =
-        maxFromTopicSuffix(allLogs, "Performance/PhoenixSignalsMs", t0Us, windowEndUs);
+        steadyTracePeakMs(
+            allLogs,
+            "Performance/PhoenixSignalsMs",
+            steadyEvalStartUs,
+            windowEndUs,
+            hasPostWarmupWindow);
     double wpiCommandSchedulerMaxMs =
-        maxFromTopicSuffix(allLogs, "Performance/CommandSchedulerMs", t0Us, windowEndUs);
+        steadyTracePeakMs(
+            allLogs,
+            "Performance/CommandSchedulerMs",
+            steadyEvalStartUs,
+            windowEndUs,
+            hasPostWarmupWindow);
     double wpiRobotContainerMaxMs =
-        maxFromTopicSuffix(allLogs, "Performance/RobotContainerMs", t0Us, windowEndUs);
+        steadyTracePeakMs(
+            allLogs,
+            "Performance/RobotContainerMs",
+            steadyEvalStartUs,
+            windowEndUs,
+            hasPostWarmupWindow);
 
-    double wpiDriveMaxMs = maxFromTopicSuffix(allLogs, "Performance/DriveMs", t0Us, windowEndUs);
-    double wpiVisionMaxMs = maxFromTopicSuffix(allLogs, "Performance/VisionMs", t0Us, windowEndUs);
+    double wpiDriveMaxMs =
+        steadyTracePeakMs(
+            allLogs, "Performance/DriveMs", steadyEvalStartUs, windowEndUs, hasPostWarmupWindow);
+    double wpiVisionMaxMs =
+        steadyTracePeakMs(
+            allLogs, "Performance/VisionMs", steadyEvalStartUs, windowEndUs, hasPostWarmupWindow);
     double wpiSuperMaxMs =
-        maxFromTopicSuffix(allLogs, "Performance/SuperstructureMs", t0Us, windowEndUs);
+        steadyTracePeakMs(
+            allLogs,
+            "Performance/SuperstructureMs",
+            steadyEvalStartUs,
+            windowEndUs,
+            hasPostWarmupWindow);
     double wpiCpuTempC =
         Math.max(
             maxFromTopicSuffix(allLogs, "CPUTempCelsius", t0Us, windowEndUs),
@@ -345,6 +392,49 @@ public final class SystemHealthWatchAnalyzer {
 
   private static double maxOf(List<Double> sortedValues) {
     return sortedValues.isEmpty() ? Double.NaN : sortedValues.get(sortedValues.size() - 1);
+  }
+
+  private static double sustainedPeak(List<Double> sortedValues, int minSamples) {
+    if (sortedValues.isEmpty()) {
+      return Double.NaN;
+    }
+    int idx = Math.max(0, sortedValues.size() - minSamples);
+    return sortedValues.get(idx);
+  }
+
+  private static boolean hasAnyTimingSampleInWindow(
+      List<ParsedLog> allLogs, long startUs, long endUs) {
+    for (String suffix :
+        List.of(
+            "Performance/TotalLoopMs",
+            "LoggedRobot/FullCycleMS",
+            "Performance/PhoenixSignalsMs",
+            "Performance/CommandSchedulerMs",
+            "Performance/RobotContainerMs",
+            "Performance/DriveMs",
+            "Performance/VisionMs",
+            "Performance/SuperstructureMs")) {
+      if (!samplesFromTopicSuffix(allLogs, suffix, startUs, endUs).isEmpty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static double steadyTracePeakMs(
+      List<ParsedLog> allLogs,
+      String suffix,
+      long startUs,
+      long endUs,
+      boolean requireSustainedSamples) {
+    List<Double> sorted = samplesFromTopicSuffix(allLogs, suffix, startUs, endUs);
+    if (sorted.isEmpty()) {
+      return 0.0;
+    }
+    if (requireSustainedSamples && sorted.size() >= MIN_SUSTAINED_STEADY_SAMPLES) {
+      return sustainedPeak(sorted, MIN_SUSTAINED_STEADY_SAMPLES);
+    }
+    return sorted.get(sorted.size() - 1);
   }
 
   private static double maxFromTopicSuffix(

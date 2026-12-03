@@ -6,6 +6,8 @@ import frc.flux.processor.model.RunAnalysisReport.BatteryMetrics;
 import frc.flux.processor.model.RunAnalysisReport.CameraSnapshotRef;
 import frc.flux.processor.model.RunAnalysisReport.CandidateTuningReview;
 import frc.flux.processor.model.RunAnalysisReport.CornerMetrics;
+import frc.flux.processor.model.RunAnalysisReport.CornerSlipMetrics;
+import frc.flux.processor.model.RunAnalysisReport.DrivetrainDiagnostics;
 import frc.flux.processor.model.RunAnalysisReport.ElevatorCycleEvent;
 import frc.flux.processor.model.RunAnalysisReport.FuelSimMetrics;
 import frc.flux.processor.model.RunAnalysisReport.MechanismMetrics;
@@ -13,6 +15,7 @@ import frc.flux.processor.model.RunAnalysisReport.ShopStressGateMetrics;
 import frc.flux.processor.model.RunAnalysisReport.ShotEvent;
 import frc.flux.processor.model.RunAnalysisReport.ShotSimSummary;
 import frc.flux.processor.model.RunAnalysisReport.Sim3DFrame;
+import frc.flux.processor.model.RunAnalysisReport.SysIdRoutineSummary;
 import frc.flux.processor.model.RunAnalysisReport.SystemHealthMetrics;
 import frc.flux.processor.model.RunAnalysisReport.SystemWatchDecision;
 import frc.flux.processor.model.RunAnalysisReport.TimelinePoint;
@@ -529,6 +532,11 @@ public final class HtmlReportGenerator {
           .append("          </tr>\n");
     }
     sb.append("        </tbody>\n      </table>\n    </div>\n  </div>\n");
+
+    // Drivetrain Wheel-Slip, SysId / Wheel-Radius & CAN Bus Utilization Card
+    if (r.drivetrainDiagnostics() != null) {
+      appendDrivetrainDiagnosticsCard(sb, r.drivetrainDiagnostics());
+    }
 
     // 2027 Elevator + Arm Scoring Cycles Table (when present)
     if (r.elevatorCycles() != null && !r.elevatorCycles().isEmpty()) {
@@ -1231,6 +1239,136 @@ public final class HtmlReportGenerator {
     }
     html.append("      </tbody>\n    </table>\n  </div>\n</div>\n</body>\n</html>\n");
     Files.writeString(outDir.resolve("runs-index.html"), html.toString(), StandardCharsets.UTF_8);
+  }
+
+  private static void appendDrivetrainDiagnosticsCard(StringBuilder sb, DrivetrainDiagnostics dd) {
+    boolean anySignal =
+        dd.slipDataPresent()
+            || dd.wheelRadiusPresent()
+            || !dd.sysIdRoutines().isEmpty()
+            || dd.canDataPresent();
+    String pillClass =
+        "WARN".equals(dd.canStatus())
+            ? "pill-warn"
+            : (anySignal ? "pill-pass" : "pill-nodata");
+    String pillText =
+        "WARN".equals(dd.canStatus()) ? "WARN" : (anySignal ? "TRACKED" : "NO DATA");
+
+    sb.append("  <div class=\"card\">\n")
+        .append("    <h2><span>Drivetrain Wheel-Slip, SysId &amp; CAN Bus Diagnostics</span>")
+        .append("<span class=\"pill ")
+        .append(pillClass)
+        .append("\">")
+        .append(esc(pillText))
+        .append("</span></h2>\n")
+        .append("    <div class=\"grid-2\">\n")
+        .append("      <div>\n");
+
+    if (dd.slipDataPresent()) {
+      sb.append("        <div style=\"font-size:12px;margin-bottom:8px;\">")
+          .append("<strong>Wheel-Slip Tracking (&ge; 0.30 m/s setpoint):</strong> RMS ")
+          .append(esc(fmtFinite(dd.overallRmsErrorMps(), "%.3f m/s", "NO DATA")))
+          .append(" &bull; Peak ")
+          .append(esc(fmtFinite(dd.peakSpeedErrorMps(), "%.3f m/s", "NO DATA")))
+          .append(" &bull; High-Slip Events (&gt; 0.4 m/s @ &ge; 35 A): <strong>")
+          .append(dd.highSlipEventCount())
+          .append("</strong> (")
+          .append(dd.slipSampleCount())
+          .append(" samples)</div>\n")
+          .append("        <table>\n")
+          .append(
+              "          <thead><tr><th>Corner</th><th>Samples</th><th>RMS Err (m/s)</th><th>Peak Err (m/s)</th><th>High-Slip Events</th></tr></thead>\n")
+          .append("          <tbody>\n");
+      for (CornerSlipMetrics cs : dd.corners()) {
+        sb.append("            <tr><td><strong>")
+            .append(esc(cs.corner()))
+            .append("</strong></td><td>")
+            .append(cs.sampleCount())
+            .append("</td><td>")
+            .append(esc(fmtFinite(cs.rmsErrorMps(), "%.3f", "NO DATA")))
+            .append("</td><td>")
+            .append(esc(fmtFinite(cs.peakErrorMps(), "%.3f", "NO DATA")))
+            .append("</td><td>")
+            .append(cs.highSlipEventCount())
+            .append("</td></tr>\n");
+      }
+      sb.append("          </tbody>\n        </table>\n");
+    } else {
+      sb.append(
+          "        <div style=\"font-size:12px;color:var(--muted);\"><strong>Wheel-Slip Tracking:</strong> NO DATA (0 moving setpoint samples &ge; 0.30 m/s).</div>\n");
+    }
+
+    sb.append("      </div>\n      <div>\n");
+
+    if (dd.canDataPresent()) {
+      String canPill =
+          "WARN".equals(dd.canStatus())
+              ? "pill-warn"
+              : ("PASS".equals(dd.canStatus()) ? "pill-pass" : "pill-nodata");
+      sb.append("        <div style=\"font-size:12px;margin-bottom:8px;\">")
+          .append("<strong>CAN Bus Utilization:</strong> <span class=\"pill ")
+          .append(canPill)
+          .append("\">")
+          .append(esc(dd.canStatus()))
+          .append("</span> Swerve Avg/Peak: <strong>")
+          .append(esc(fmtFinite(dd.canBusAvgPct(), "%.1f%%", "NO DATA")))
+          .append(" / ")
+          .append(esc(fmtFinite(dd.canBusPeakPct(), "%.1f%%", "NO DATA")))
+          .append("</strong> &bull; RIO Avg/Peak: <strong>")
+          .append(esc(fmtFinite(dd.rioCanAvgPct(), "%.1f%%", "NO DATA")))
+          .append(" / ")
+          .append(esc(fmtFinite(dd.rioCanPeakPct(), "%.1f%%", "NO DATA")))
+          .append("</strong> &bull; BusOff=")
+          .append(dd.canBusOffMax())
+          .append(", TxFull=")
+          .append(dd.canTxFullMax())
+          .append("</div>\n");
+    } else {
+      sb.append(
+          "        <div style=\"font-size:12px;color:var(--muted);margin-bottom:8px;\"><strong>CAN Bus Utilization:</strong> NO DATA</div>\n");
+    }
+
+    if (dd.wheelRadiusPresent()) {
+      double latestIn = dd.wheelRadiusLatestMeters() / 0.0254;
+      double medianIn = dd.wheelRadiusMedianMeters() / 0.0254;
+      sb.append("        <div style=\"font-size:12px;margin-bottom:8px;\">")
+          .append("<strong>Wheel Radius Characterization:</strong> Latest ")
+          .append(String.format(Locale.US, "%.5f m (%.3f in)", dd.wheelRadiusLatestMeters(), latestIn))
+          .append(" &bull; Median ")
+          .append(String.format(Locale.US, "%.5f m (%.3f in)", dd.wheelRadiusMedianMeters(), medianIn))
+          .append(" &bull; GyroDelta=")
+          .append(esc(fmtFinite(dd.wheelRadiusGyroDeltaRad(), "%.2f rad", "N/A")))
+          .append(", WheelDelta=")
+          .append(esc(fmtFinite(dd.wheelRadiusAvgWheelDeltaRad(), "%.2f rad", "N/A")))
+          .append("</div>\n");
+    } else {
+      sb.append(
+          "        <div style=\"font-size:12px;color:var(--muted);margin-bottom:8px;\"><strong>Wheel Radius Characterization:</strong> NO DATA</div>\n");
+    }
+
+    if (!dd.sysIdRoutines().isEmpty()) {
+      sb.append("        <table>\n")
+          .append(
+              "          <thead><tr><th>SysId Routine</th><th>States Seen</th><th>Samples</th><th>Peak Voltage</th></tr></thead>\n")
+          .append("          <tbody>\n");
+      for (SysIdRoutineSummary sr : dd.sysIdRoutines()) {
+        sb.append("            <tr><td><strong>")
+            .append(esc(sr.routineName()))
+            .append("</strong></td><td>")
+            .append(esc(sr.statesSeen()))
+            .append("</td><td>")
+            .append(sr.sampleCount())
+            .append("</td><td>")
+            .append(esc(fmtFinite(sr.peakVolts(), "%.2f V", "NO DATA")))
+            .append("</td></tr>\n");
+      }
+      sb.append("          </tbody>\n        </table>\n");
+    } else {
+      sb.append(
+          "        <div style=\"font-size:12px;color:var(--muted);\"><strong>SysId Sweeps:</strong> NO DATA</div>\n");
+    }
+
+    sb.append("      </div>\n    </div>\n  </div>\n");
   }
 
   /**
