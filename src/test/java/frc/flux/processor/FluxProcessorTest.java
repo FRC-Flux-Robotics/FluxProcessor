@@ -2276,7 +2276,17 @@ public final class FluxProcessorTest {
     String baseParams = Files.readString(dir.resolve("parameters.csv"), StandardCharsets.UTF_8);
     Files.writeString(
         dir.resolve("parameters.csv"),
-        baseParams + "maxSpeedMps,double,m/s,4.80,4.80,4.80,Maximum chassis linear speed\n",
+        baseParams
+            + "swerveCanBus,string,bus,Drivetrain,can_s0,Drivetrain,Swerve CAN bus\n"
+            + "trackWidthMeters,double,m,0.56515,0.56515,0.56515,Swerve track width\n"
+            + "wheelBaseMeters,double,m,0.56515,0.56515,0.56515,Swerve wheelbase\n"
+            + "turnGearRatio,double,ratio,12.1,12.1,12.1,Swerve steer gear ratio\n"
+            + "maxLinearSpeedMps,double,m/s,4.5,4.8,4.5,Maximum linear speed\n"
+            + "maxAngularSpeedRadPerSec,double,rad/s,4.71,10.5,4.71,Maximum angular speed\n"
+            + "driveStatorLimitAmps,double,A,60.0,60.0,60.0,Drive stator current cap\n"
+            + "driveSupplyLimitAmps,double,A,40.0,40.0,40.0,Drive supply current cap\n"
+            + "driveSlipCurrentAmps,double,A,60.0,60.0,60.0,Drive slip current cap\n"
+            + "maxSpeedMps,double,m/s,4.80,4.80,4.80,Maximum chassis linear speed\n",
         StandardCharsets.UTF_8);
     Files.writeString(
         dir.resolve("swerve_modules.csv"),
