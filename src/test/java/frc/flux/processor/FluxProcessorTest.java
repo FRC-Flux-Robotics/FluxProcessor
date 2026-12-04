@@ -2288,6 +2288,12 @@ public final class FluxProcessorTest {
             + "driveSlipCurrentAmps,double,A,60.0,60.0,60.0,Drive slip current cap\n"
             + "maxSpeedMps,double,m/s,4.80,4.80,4.80,Maximum chassis linear speed\n",
         StandardCharsets.UTF_8);
+    String baseMechs = Files.readString(dir.resolve("mechanisms.csv"), StandardCharsets.UTF_8);
+    Files.writeString(
+        dir.resolve("mechanisms.csv"),
+        baseMechs
+            + "COMP_2027,SwerveDriveFL,11,can_s0,60.0,40.0,60.0,NONE,0.90,0.0,0.0,0.14,0.79,0.10,0.0,-10000.0,10000.0,-1,false,false,6.3947\n",
+        StandardCharsets.UTF_8);
     Files.writeString(
         dir.resolve("swerve_modules.csv"),
         """
