@@ -1,12 +1,13 @@
 package frc.flux.processor.model;
 
-import java.util.Collections;
 import java.util.List;
 
 /** Complete structured analysis output for a single match or practice run. */
 public record RunAnalysisReport(
     String runId,
     String robotName,
+    String profileSource,
+    List<String> profileWarnings,
     String matchType,
     String allianceStation,
     boolean isFmsMatch,
@@ -26,297 +27,26 @@ public record RunAnalysisReport(
     List<MechanismMetrics> mechanisms,
     List<ShotEvent> shots,
     List<VoiceCorrelation> voiceCorrelations,
+    AudioRecordingRef audioRecording,
     List<TimelinePoint> timeline,
     SystemHealthMetrics systemHealth,
     ShopStressGateMetrics shopStressGate,
     List<ElevatorCycleEvent> elevatorCycles,
     List<CameraSnapshotRef> cameraSnapshots,
-    FuelSimMetrics fuelSim,
     CandidateTuningReview candidateTuning,
     DrivetrainDiagnostics drivetrainDiagnostics) {
 
-  public RunAnalysisReport(
-      String runId,
-      String robotName,
-      String matchType,
-      String allianceStation,
-      boolean isFmsMatch,
-      String namedBattery,
-      String gitSha,
-      String configSha,
-      String videoUrl,
-      double videoOffsetSeconds,
-      double totalDurationSec,
-      double enabledDurationSec,
-      double totalDistanceMeters,
-      double peakSpeedMps,
-      String overallVerdict,
-      List<String> keyAlerts,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      List<ShotEvent> shots,
-      List<VoiceCorrelation> voiceCorrelations,
-      List<TimelinePoint> timeline,
-      SystemHealthMetrics systemHealth,
-      ShopStressGateMetrics shopStressGate,
-      List<ElevatorCycleEvent> elevatorCycles,
-      List<CameraSnapshotRef> cameraSnapshots,
-      FuelSimMetrics fuelSim,
-      CandidateTuningReview candidateTuning) {
-    this(
-        runId,
-        robotName,
-        matchType,
-        allianceStation,
-        isFmsMatch,
-        namedBattery,
-        gitSha,
-        configSha,
-        videoUrl,
-        videoOffsetSeconds,
-        totalDurationSec,
-        enabledDurationSec,
-        totalDistanceMeters,
-        peakSpeedMps,
-        overallVerdict,
-        keyAlerts,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shots,
-        voiceCorrelations,
-        timeline,
-        systemHealth,
-        shopStressGate,
-        elevatorCycles,
-        cameraSnapshots,
-        fuelSim,
-        candidateTuning,
-        null);
-  }
-
-  public RunAnalysisReport(
-      String runId,
-      String robotName,
-      String matchType,
-      String allianceStation,
-      boolean isFmsMatch,
-      String namedBattery,
-      String gitSha,
-      String configSha,
-      String videoUrl,
-      double videoOffsetSeconds,
-      double totalDurationSec,
-      double enabledDurationSec,
-      double totalDistanceMeters,
-      double peakSpeedMps,
-      String overallVerdict,
-      List<String> keyAlerts,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      List<ShotEvent> shots,
-      List<VoiceCorrelation> voiceCorrelations,
-      List<TimelinePoint> timeline,
-      SystemHealthMetrics systemHealth,
-      ShopStressGateMetrics shopStressGate,
-      List<ElevatorCycleEvent> elevatorCycles,
-      List<CameraSnapshotRef> cameraSnapshots,
-      FuelSimMetrics fuelSim) {
-    this(
-        runId,
-        robotName,
-        matchType,
-        allianceStation,
-        isFmsMatch,
-        namedBattery,
-        gitSha,
-        configSha,
-        videoUrl,
-        videoOffsetSeconds,
-        totalDurationSec,
-        enabledDurationSec,
-        totalDistanceMeters,
-        peakSpeedMps,
-        overallVerdict,
-        keyAlerts,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shots,
-        voiceCorrelations,
-        timeline,
-        systemHealth,
-        shopStressGate,
-        elevatorCycles,
-        cameraSnapshots,
-        fuelSim,
-        null);
-  }
-
-  public RunAnalysisReport(
-      String runId,
-      String robotName,
-      String matchType,
-      String allianceStation,
-      boolean isFmsMatch,
-      String namedBattery,
-      String gitSha,
-      String configSha,
-      String videoUrl,
-      double videoOffsetSeconds,
-      double totalDurationSec,
-      double enabledDurationSec,
-      double totalDistanceMeters,
-      double peakSpeedMps,
-      String overallVerdict,
-      List<String> keyAlerts,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      List<ShotEvent> shots,
-      List<VoiceCorrelation> voiceCorrelations,
-      List<TimelinePoint> timeline,
-      SystemHealthMetrics systemHealth,
-      ShopStressGateMetrics shopStressGate,
-      List<ElevatorCycleEvent> elevatorCycles,
-      List<CameraSnapshotRef> cameraSnapshots) {
-    this(
-        runId,
-        robotName,
-        matchType,
-        allianceStation,
-        isFmsMatch,
-        namedBattery,
-        gitSha,
-        configSha,
-        videoUrl,
-        videoOffsetSeconds,
-        totalDurationSec,
-        enabledDurationSec,
-        totalDistanceMeters,
-        peakSpeedMps,
-        overallVerdict,
-        keyAlerts,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shots,
-        voiceCorrelations,
-        timeline,
-        systemHealth,
-        shopStressGate,
-        elevatorCycles,
-        cameraSnapshots,
-        null);
-  }
-
-  public RunAnalysisReport(
-      String runId,
-      String robotName,
-      String matchType,
-      String allianceStation,
-      boolean isFmsMatch,
-      String namedBattery,
-      String gitSha,
-      String configSha,
-      String videoUrl,
-      double videoOffsetSeconds,
-      double totalDurationSec,
-      double enabledDurationSec,
-      double totalDistanceMeters,
-      double peakSpeedMps,
-      String overallVerdict,
-      List<String> keyAlerts,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      List<ShotEvent> shots,
-      List<VoiceCorrelation> voiceCorrelations,
-      List<TimelinePoint> timeline) {
-    this(
-        runId,
-        robotName,
-        matchType,
-        allianceStation,
-        isFmsMatch,
-        namedBattery,
-        gitSha,
-        configSha,
-        videoUrl,
-        videoOffsetSeconds,
-        totalDurationSec,
-        enabledDurationSec,
-        totalDistanceMeters,
-        peakSpeedMps,
-        overallVerdict,
-        keyAlerts,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shots,
-        voiceCorrelations,
-        timeline,
-        null,
-        null,
-        Collections.emptyList(),
-        Collections.emptyList(),
-        null);
-  }
-
-  public RunAnalysisReport(
-      String runId,
-      String robotName,
-      String matchType,
-      String allianceStation,
-      boolean isFmsMatch,
-      String namedBattery,
-      String gitSha,
-      String configSha,
-      String videoUrl,
-      double videoOffsetSeconds,
-      double totalDurationSec,
-      double enabledDurationSec,
-      double totalDistanceMeters,
-      double peakSpeedMps,
-      String overallVerdict,
-      List<String> keyAlerts,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      List<ShotEvent> shots,
-      List<VoiceCorrelation> voiceCorrelations,
-      List<TimelinePoint> timeline,
-      SystemHealthMetrics systemHealth) {
-    this(
-        runId,
-        robotName,
-        matchType,
-        allianceStation,
-        isFmsMatch,
-        namedBattery,
-        gitSha,
-        configSha,
-        videoUrl,
-        videoOffsetSeconds,
-        totalDurationSec,
-        enabledDurationSec,
-        totalDistanceMeters,
-        peakSpeedMps,
-        overallVerdict,
-        keyAlerts,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shots,
-        voiceCorrelations,
-        timeline,
-        systemHealth,
-        null,
-        Collections.emptyList(),
-        Collections.emptyList(),
-        null);
+  public RunAnalysisReport {
+    profileSource = (profileSource == null || profileSource.isBlank()) ? "Unknown" : profileSource;
+    profileWarnings = profileWarnings == null ? List.of() : List.copyOf(profileWarnings);
+    keyAlerts = keyAlerts == null ? List.of() : List.copyOf(keyAlerts);
+    swerveCorners = swerveCorners == null ? List.of() : List.copyOf(swerveCorners);
+    mechanisms = mechanisms == null ? List.of() : List.copyOf(mechanisms);
+    shots = shots == null ? List.of() : List.copyOf(shots);
+    voiceCorrelations = voiceCorrelations == null ? List.of() : List.copyOf(voiceCorrelations);
+    timeline = timeline == null ? List.of() : List.copyOf(timeline);
+    elevatorCycles = elevatorCycles == null ? List.of() : List.copyOf(elevatorCycles);
+    cameraSnapshots = cameraSnapshots == null ? List.of() : List.copyOf(cameraSnapshots);
   }
 
   public record BatteryMetrics(
@@ -372,6 +102,8 @@ public record RunAnalysisReport(
       String videoLink,
       String status) {}
 
+  public record VoiceUtterance(String role, double timeSec, String text) {}
+
   public record VoiceCorrelation(
       String speakerRole,
       double spokenTimeSec,
@@ -381,6 +113,18 @@ public record RunAnalysisReport(
       String sensorDiagnosis,
       String videoLink,
       String severity) {}
+
+  /** Recorded mentor/driver audio file ({@code mentor-audio.wav}) and {@code audio-sync.json}. */
+  public record AudioRecordingRef(
+      String audioFileName,
+      String relativePath,
+      long enableEpochMs,
+      long disableEpochMs,
+      double durationSec,
+      int sampleRateHz,
+      long pcmBytes,
+      boolean micAvailable,
+      boolean syncPresent) {}
 
   public record TimelinePoint(
       double timeSec,
@@ -426,10 +170,7 @@ public record RunAnalysisReport(
       String anomalySummary,
       String actionableDecision) {}
 
-  /**
-   * Automated pass/fail gate metrics for the 5m x 3m {@code ShopStressSuiteCmd} &amp; {@code
-   * VirtualGeofence} torture suite (PLAN-2027 Section 6.I.5).
-   */
+  /** Automated pass/fail gate metrics for the 5m x 3m {@code ShopStressSuiteCmd} suite. */
   public record ShopStressGateMetrics(
       boolean present,
       int geofenceBreachCount,
@@ -439,10 +180,7 @@ public record RunAnalysisReport(
       String overallGateStatus,
       List<String> gateChecks) {}
 
-  /**
-   * Discrete 2027 Elevator + Arm superstructure scoring cycle ({@code L1..L4}) and keep-out
-   * interlock verification event.
-   */
+  /** Discrete 2027 Elevator + Arm superstructure scoring cycle and keep-out interlock event. */
   public record ElevatorCycleEvent(
       int cycleNumber,
       String targetLevel,
@@ -455,7 +193,7 @@ public record RunAnalysisReport(
       boolean keepOutInterlockTriggered,
       String status) {}
 
-  /** Event-triggered on-robot camera snapshot ({@code cam-snapshots/*.jpg}) correlated to log time. */
+  /** Event-triggered on-robot camera snapshot ({@code cam-snapshots/*.jpg}) correlated to time. */
   public record CameraSnapshotRef(
       String fileName,
       String cameraName,
@@ -463,63 +201,11 @@ public record RunAnalysisReport(
       String triggerReason,
       String relativePath) {}
 
-  /**
-   * 3D {@code FuelSim} (Team 5000 REBUILT) environment replay summary, per-shot ballistic outcomes,
-   * rendered 3D video filename ({@code replay-3d.mp4}), and 3D playback frames.
-   */
-  public record FuelSimMetrics(
-      int ballsLaunched,
-      int ballsScoredInHub,
-      int ballsMissedOrRebounded,
-      double hubScoringAccuracyPct,
-      int floorBallsIntaked,
-      int blueHubScore,
-      int redHubScore,
-      String videoFileName,
-      List<ShotSimSummary> shotSummaries,
-      List<Sim3DFrame> frames) {}
-
-  public record ShotSimSummary(
-      int shotNumber,
-      double timestampSec,
-      int ballsInBurst,
-      int ballsScored,
-      double launchDistanceM,
-      double launchSpeedMps,
-      double launchPitchDeg,
-      double apexHeightM,
-      String outcome) {}
-
-  public record Sim3DFrame(
-      double timeSec,
-      double robotX,
-      double robotY,
-      double robotHeadingRad,
-      double batteryVoltage,
-      double driveStatorAmps,
-      double shooterRps,
-      double hoodRot,
-      double elevatorHeightM,
-      double armAngleRad,
-      int blueScore,
-      int redScore,
-      int intakedCount,
-      String lastShotBanner,
-      double[] ballXyz) {}
-
-  /** Single modified parameter or relational table cell parsed from unmerged {@code tuned-snapshot.txt}. */
+  /** Single modified parameter or relational table cell parsed from {@code tuned-snapshot.txt}. */
   public record TuningDiffEntry(
-      String scope,
-      String key,
-      String baseValue,
-      String candidateValue,
-      boolean structural) {}
+      String scope, String key, String baseValue, String candidateValue, boolean structural) {}
 
-  /**
-   * Evaluation of an unmerged {@code tuned-snapshot.txt} practice tuning capture against the
-   * {@code STABLE} baseline and live run telemetry, with an explicit {@code fluxfig.jar promote}
-   * command for human-approved promotion.
-   */
+  /** Evaluation of an unmerged {@code tuned-snapshot.txt} practice tuning capture. */
   public record CandidateTuningReview(
       boolean present,
       String sourceFilePath,
@@ -542,11 +228,7 @@ public record RunAnalysisReport(
   public record SysIdRoutineSummary(
       String routineName, String statesSeen, int sampleCount, double peakVolts) {}
 
-  /**
-   * Consolidated concrete-floor and bring-up drivetrain diagnostics: wheel-slip tracking ({@code
-   * Drive/Setpoints} vs {@code Drive/MeasuredStates}), {@code SysId} / {@code
-   * WheelRadiusCharacterization}, and roboRIO / CANivore bus utilization.
-   */
+  /** Consolidated drivetrain diagnostics: wheel-slip tracking, SysId, wheel radius, and CAN. */
   public record DrivetrainDiagnostics(
       boolean slipDataPresent,
       int slipSampleCount,

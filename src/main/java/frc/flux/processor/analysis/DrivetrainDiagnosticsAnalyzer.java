@@ -50,7 +50,8 @@ public final class DrivetrainDiagnosticsAnalyzer {
           findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/Setpoints[" + idx + "].speed");
       List<DoubleSample> measured =
           findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/MeasuredStates[" + idx + "].speed");
-      List<DoubleSample> stator = findCornerDriveStator(profile, allLogs, driveLog, cornerName, idx);
+      List<DoubleSample> stator =
+          findCornerDriveStator(profile, allLogs, driveLog, cornerName, idx);
 
       int samples = 0;
       double sumSq = 0.0;
@@ -101,8 +102,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
     }
 
     boolean slipDataPresent = totalSlipSamples > 0;
-    double overallRms =
-        slipDataPresent ? Math.sqrt(totalSumSqErr / totalSlipSamples) : Double.NaN;
+    double overallRms = slipDataPresent ? Math.sqrt(totalSumSqErr / totalSlipSamples) : Double.NaN;
     double overallPeak = slipDataPresent ? overallPeakErr : Double.NaN;
 
     List<SysIdRoutineSummary> sysIdSummaries = analyzeSysId(allLogs, driveLog, minTsUs, maxTsUs);
@@ -122,8 +122,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
             findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/WheelRadiusGyroDeltaRad"),
             minTsUs,
             maxTsUs);
-    double gyroDeltaRad =
-        gyroDeltaSamples.isEmpty() ? Double.NaN : maxAbsValue(gyroDeltaSamples);
+    double gyroDeltaRad = gyroDeltaSamples.isEmpty() ? Double.NaN : maxAbsValue(gyroDeltaSamples);
 
     List<DoubleSample> wheelDeltaSamples =
         inWindowDoubleValues(
@@ -145,9 +144,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
             maxTsUs);
     List<DoubleSample> busOffSamples =
         inWindowOrFull(
-            findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/CanBusOffCount"),
-            minTsUs,
-            maxTsUs);
+            findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/CanBusOffCount"), minTsUs, maxTsUs);
     List<DoubleSample> txFullSamples =
         inWindowOrFull(
             findDoubleSeriesBySuffix(allLogs, driveLog, "Drive/CanBusTxFullCount"),
@@ -277,7 +274,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
       RobotProfile.CornerConfig cfg = profile.corners().get(cornerName);
       if (cfg != null && cfg.driveStatorTopic() != null && !cfg.driveStatorTopic().isBlank()) {
         List<DoubleSample> direct =
-            RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveStatorTopic());
+            LogSeries.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveStatorTopic());
         if (!direct.isEmpty()) {
           return direct;
         }
@@ -289,7 +286,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
 
   private static List<DoubleSample> findDoubleSeriesBySuffix(
       List<ParsedLog> allLogs, ParsedLog preferred, String suffix) {
-    List<DoubleSample> direct = RunAnalyzer.findDoubleSeriesByTopic(allLogs, preferred, suffix);
+    List<DoubleSample> direct = LogSeries.findDoubleSeriesByTopic(allLogs, preferred, suffix);
     if (!direct.isEmpty()) {
       return direct;
     }
@@ -327,7 +324,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
       List<ParsedLog> allLogs, ParsedLog preferred, String suffix) {
     String clean = suffix.startsWith("/") ? suffix.substring(1) : suffix;
     List<StringSample> direct =
-        RunAnalyzer.findStringSeries(
+        LogSeries.findStringSeries(
             allLogs,
             preferred,
             List.of(
@@ -375,9 +372,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
     }
     List<DoubleSample> out = new ArrayList<>();
     for (DoubleSample s : series) {
-      if (s.timestampUs() >= minTsUs
-          && s.timestampUs() <= maxTsUs
-          && Double.isFinite(s.value())) {
+      if (s.timestampUs() >= minTsUs && s.timestampUs() <= maxTsUs && Double.isFinite(s.value())) {
         out.add(s);
       }
     }
@@ -399,8 +394,7 @@ public final class DrivetrainDiagnosticsAnalyzer {
     return finiteAll;
   }
 
-  private static double sampleNear(
-      List<DoubleSample> series, long targetTsUs, long toleranceUs) {
+  private static double sampleNear(List<DoubleSample> series, long targetTsUs, long toleranceUs) {
     if (series == null || series.isEmpty()) {
       return Double.NaN;
     }

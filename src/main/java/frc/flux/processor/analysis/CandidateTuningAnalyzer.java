@@ -1,5 +1,6 @@
 package frc.flux.processor.analysis;
 
+import frc.flux.processor.ingest.RunBundleReader.RunInputs;
 import frc.flux.processor.model.RobotProfile;
 import frc.flux.processor.model.RunAnalysisReport.BatteryMetrics;
 import frc.flux.processor.model.RunAnalysisReport.CandidateTuningReview;
@@ -11,13 +12,8 @@ import frc.flux.processor.model.RunAnalysisReport.SystemWatchDecision;
 import frc.flux.processor.model.RunAnalysisReport.TuningDiffEntry;
 import frc.lib.fluxfig.FluxFig;
 import frc.lib.fluxfig.FluxWpiLogCodec.ParsedLog;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -25,12 +21,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
- * Detects and audits unmerged practice live-tuning snapshots ({@code tuned-snapshot.txt}) against
- * the {@code STABLE} baseline and run telemetry, producing a promotion safety verdict and an
- * explicit {@code fluxfig.jar promote} CLI command for human sign-off.
+ * Pure I/O-free auditor for unmerged practice live-tuning snapshots ({@code tuned-snapshot.txt})
+ * against the {@code STABLE} baseline and run telemetry, consuming {@link
+ * FluxFig#STRUCTURAL_PARAMETER_KEYS} and {@link FluxFig#STRUCTURAL_MECHANISM_COLUMNS} as the single
+ * source of truth for structural safety gates.
  */
 public final class CandidateTuningAnalyzer {
 
@@ -39,7 +35,8 @@ public final class CandidateTuningAnalyzer {
   public static final String VERDICT_BLOCK = "DO_NOT_PROMOTE";
 
   private static final Pattern TABLE_OVERRIDE_PATTERN =
-      Pattern.compile("^#?\\s*([^\\[\\s#]+)\\[([^\\]]+)\\]\\.([^:\\s]+)\\s*:\\s*(.*?)\\s*->\\s*(.+)$");
+      Pattern.compile(
+          "^#?\\s*([^\\[\\s#]+)\\[([^\\]]+)\\]\\.([^:\\s]+)\\s*:\\s*(.*?)\\s*->\\s*(.+)$");
 
   private static final Pattern PARAM_OVERRIDE_PATTERN =
       Pattern.compile("^#?\\s*([A-Za-z0-9_:@-]+)\\.([A-Za-z0-9_]+)\\s*:\\s*(.*?)\\s*->\\s*(.+)$");
@@ -47,94 +44,32 @@ public final class CandidateTuningAnalyzer {
   private static final Pattern FALLBACK_KV_PATTERN =
       Pattern.compile("^([A-Za-z0-9_:@.-]+)\\s*=\\s*(.+)$");
 
-  private static final Set<String> STRUCTURAL_MECHANISM_COLUMNS =
-      Set.of(
-          "robot",
-          "mechanism",
-          "motorid",
-          "canbus",
-          "statorlimitamps",
-          "supplylimitamps",
-          "slipcurrentamps",
-          "gravitytype",
-          "followermotorid",
-          "invertfollower",
-          "motorinverted",
-          "gearratio");
-
-  private static final Set<String> STRUCTURAL_HARDWARE_TABLES =
-      Set.of("swerve_modules", "cameras");
+  private static final Set<String> STRUCTURAL_HARDWARE_TABLES = Set.of("swerve_modules", "cameras");
 
   private CandidateTuningAnalyzer() {}
 
-  /**
-   * Locates {@code tuned-snapshot.txt} inside {@code runDir} or {@code inputRoot}, diffs its
-   * overrides against the {@code STABLE} baseline, evaluates telemetry/structural safety gates, and
-   * returns {@code null} when no candidate tuning snapshot is present.
-   */
+  /** Evaluates a pre-read candidate tuning snapshot from {@link RunInputs}. */
   public static CandidateTuningReview analyze(
-      Path runDir,
-      Path outRunDir,
-      Path inputRoot,
-      Path configDir,
+      RunInputs inputs,
       String activeRobotName,
-      List<ParsedLog> allLogs,
-      BatteryMetrics battery,
-      List<CornerMetrics> swerveCorners,
-      List<MechanismMetrics> mechanisms,
-      ShopStressGateMetrics shopStressGate,
-      SystemHealthMetrics systemHealth)
-      throws IOException {
-    return analyze(
-        runDir,
-        outRunDir,
-        inputRoot,
-        configDir,
-        activeRobotName,
-        allLogs,
-        battery,
-        swerveCorners,
-        mechanisms,
-        shopStressGate,
-        systemHealth,
-        Double.NaN);
-  }
-
-  public static CandidateTuningReview analyze(
-      Path runDir,
-      Path outRunDir,
-      Path inputRoot,
-      Path configDir,
-      String activeRobotName,
-      List<ParsedLog> allLogs,
       BatteryMetrics battery,
       List<CornerMetrics> swerveCorners,
       List<MechanismMetrics> mechanisms,
       ShopStressGateMetrics shopStressGate,
       SystemHealthMetrics systemHealth,
-      double enabledDurationSec)
-      throws IOException {
-    Path foundSnapshot = findTunedSnapshot(runDir, inputRoot);
-    if (foundSnapshot == null) {
+      double enabledDurationSec) {
+    if (inputs == null
+        || inputs.tunedSnapshotText() == null
+        || inputs.tunedSnapshotText().isBlank()) {
       return null;
     }
 
-    String rawText = Files.readString(foundSnapshot, StandardCharsets.UTF_8);
-    if (rawText.isBlank()) {
-      return null;
-    }
-
-    Path effectiveSnapshotPath = foundSnapshot;
-    if (outRunDir != null && !outRunDir.equals(foundSnapshot.getParent())) {
-      Files.createDirectories(outRunDir);
-      Path copied = outRunDir.resolve("tuned-snapshot.txt");
-      Files.copy(foundSnapshot, copied, StandardCopyOption.REPLACE_EXISTING);
-      effectiveSnapshotPath = copied;
-    }
-
-    FluxFig stableBaseFig = loadStableBaseFig(configDir, allLogs, activeRobotName);
+    String rawText = inputs.tunedSnapshotText();
+    FluxFig stableBaseFig = resolveStableBaseFig(inputs.stableBaseFig(), inputs.allLogs());
     String baseSha =
-        stableBaseFig != null ? stableBaseFig.getConfigSha256() : extractHeaderField(rawText, "# ConfigSHA256:");
+        stableBaseFig != null
+            ? stableBaseFig.getConfigSha256()
+            : extractHeaderField(rawText, "# ConfigSHA256:");
     if (baseSha == null || baseSha.isBlank()) {
       baseSha = "unknown";
     }
@@ -159,15 +94,19 @@ public final class CandidateTuningAnalyzer {
             enabledDurationSec,
             reasons);
 
-    String configDirArg =
-        configDir != null ? quoteCliArg(configDir.toString()) : "<config-dir>";
-    String snapArg = quoteCliArg(effectiveSnapshotPath.toString());
+    Path configDir = inputs.configDir();
+    String configDirArg = configDir != null ? quoteCliArg(configDir.toString()) : "<config-dir>";
+    String sourcePath =
+        inputs.tunedSnapshotSourcePath() != null
+            ? inputs.tunedSnapshotSourcePath()
+            : "tuned-snapshot.txt";
+    String snapArg = quoteCliArg(sourcePath);
     String promoteCommand =
         "java -jar FluxFig/dist/fluxfig.jar promote " + snapArg + " " + configDirArg;
 
     return new CandidateTuningReview(
         true,
-        effectiveSnapshotPath.toString(),
+        sourcePath,
         activeProfile,
         baseSha,
         verdict,
@@ -176,57 +115,9 @@ public final class CandidateTuningAnalyzer {
         promoteCommand);
   }
 
-  private static Path findTunedSnapshot(Path runDir, Path inputRoot) {
-    List<String> names = List.of("tuned-snapshot.txt", "fluxfig-tuned-snapshot.txt");
-    if (runDir != null && Files.isDirectory(runDir)) {
-      for (String name : names) {
-        Path direct = runDir.resolve(name);
-        if (Files.isRegularFile(direct)) {
-          return direct;
-        }
-      }
-      try (Stream<Path> walk = Files.walk(runDir, 3)) {
-        Path nested =
-            walk.filter(Files::isRegularFile)
-                .filter(
-                    p -> {
-                      String fn = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                      return fn.equals("tuned-snapshot.txt")
-                          || fn.equals("fluxfig-tuned-snapshot.txt");
-                    })
-                .sorted(Comparator.comparing(Path::toString))
-                .findFirst()
-                .orElse(null);
-        if (nested != null) {
-          return nested;
-        }
-      } catch (IOException ignored) {
-      }
-    }
-    if (inputRoot != null && Files.isDirectory(inputRoot) && !inputRoot.equals(runDir)) {
-      for (String name : names) {
-        Path direct = inputRoot.resolve(name);
-        if (Files.isRegularFile(direct)) {
-          return direct;
-        }
-      }
-    }
-    return null;
-  }
-
-  private static FluxFig loadStableBaseFig(
-      Path configDir, List<ParsedLog> allLogs, String activeRobotName) {
-    if (configDir != null
-        && Files.isDirectory(configDir)
-        && Files.isRegularFile(configDir.resolve("parameters.csv"))) {
-      try {
-        return (activeRobotName != null
-                && !activeRobotName.isBlank()
-                && !"AUTO".equalsIgnoreCase(activeRobotName))
-            ? FluxFig.load(configDir, activeRobotName)
-            : FluxFig.load(configDir);
-      } catch (RuntimeException ignored) {
-      }
+  private static FluxFig resolveStableBaseFig(FluxFig preloaded, List<ParsedLog> allLogs) {
+    if (preloaded != null) {
+      return preloaded;
     }
     if (allLogs != null && !allLogs.isEmpty()) {
       String snapshot = RobotProfile.extractFluxFigSnapshotFromLogs(allLogs);
@@ -235,7 +126,7 @@ public final class CandidateTuningAnalyzer {
           FluxFig fromLog = FluxFig.fromEffectiveSnapshot(snapshot);
           fromLog.clearOverrides();
           return fromLog;
-        } catch (RuntimeException ignored) {
+        } catch (IllegalArgumentException ignored) {
         }
       }
     }
@@ -291,7 +182,8 @@ public final class CandidateTuningAnalyzer {
         String col = tableMatcher.group(3).trim();
         String snapOld = tableMatcher.group(4).trim();
         String newVal = tableMatcher.group(5).trim();
-        String resolvedBase = resolveBaseTableCell(stableBaseFig, table, prof, rowKey, col, snapOld);
+        String resolvedBase =
+            resolveBaseTableCell(stableBaseFig, table, prof, rowKey, col, snapOld);
         String fullKey = table + "[" + prof + ":" + rowKey + "]." + col;
         boolean structural = isStructuralTableCell(table, col);
         if (!resolvedBase.equals(newVal)) {
@@ -310,7 +202,7 @@ public final class CandidateTuningAnalyzer {
         String newVal = paramMatcher.group(4).trim();
         String resolvedBase = resolveBaseParameter(stableBaseFig, prof, key, snapOld);
         String fullKey = prof + "." + key;
-        boolean structural = FluxFig.isStructuralParameterKey(key);
+        boolean structural = isStructuralParameter(key);
         if (!resolvedBase.equals(newVal)) {
           byKey.put(
               fullKey,
@@ -333,7 +225,7 @@ public final class CandidateTuningAnalyzer {
           }
           String resolvedBase = resolveBaseParameter(stableBaseFig, prof, paramKey, "<unset>");
           String fullKey = prof + "." + paramKey;
-          boolean structural = FluxFig.isStructuralParameterKey(paramKey);
+          boolean structural = isStructuralParameter(paramKey);
           if (!resolvedBase.equals(newVal)) {
             byKey.put(
                 fullKey,
@@ -346,32 +238,42 @@ public final class CandidateTuningAnalyzer {
     return new ArrayList<>(byKey.values());
   }
 
+  private static boolean isStructuralParameter(String key) {
+    return FluxFig.isStructuralParameterKey(key)
+        || FluxFig.STRUCTURAL_PARAMETER_KEYS.contains(normalizeId(key));
+  }
+
+  private static boolean isStructuralTableCell(String table, String column) {
+    String normTable = stripCsvExt(table).toLowerCase(Locale.ROOT);
+    String normCol = normalizeId(column);
+    if (STRUCTURAL_HARDWARE_TABLES.contains(normTable)) {
+      return true;
+    }
+    if ("mechanisms".equals(normTable) && FluxFig.STRUCTURAL_MECHANISM_COLUMNS.contains(normCol)) {
+      return true;
+    }
+    if ("swerve_modules".equals(normTable) && FluxFig.STRUCTURAL_SWERVE_COLUMNS.contains(normCol)) {
+      return true;
+    }
+    return isStructuralParameter(column);
+  }
+
   private static String resolveBaseParameter(
       FluxFig baseFig, String profile, String key, String fallback) {
-    if (baseFig != null) {
+    if (baseFig != null && baseFig.hasParameter(profile, key)) {
+      String prevProfile = baseFig.getActiveProfile();
+      baseFig.setActiveProfile(profile);
       try {
-        if (baseFig.hasParameter(profile, key)) {
-          String prevProfile = baseFig.getActiveProfile();
-          baseFig.setActiveProfile(profile);
-          try {
-            return baseFig.getString(key);
-          } finally {
-            baseFig.setActiveProfile(prevProfile);
-          }
-        }
-      } catch (RuntimeException ignored) {
+        return baseFig.getString(key);
+      } finally {
+        baseFig.setActiveProfile(prevProfile);
       }
     }
     return (fallback != null && !fallback.isBlank()) ? fallback : "<unset>";
   }
 
   private static String resolveBaseTableCell(
-      FluxFig baseFig,
-      String table,
-      String profile,
-      String rowKey,
-      String col,
-      String fallback) {
+      FluxFig baseFig, String table, String profile, String rowKey, String col, String fallback) {
     if (baseFig != null && baseFig.getTableNames().contains(table)) {
       List<Map<String, String>> rows = baseFig.getTableForProfile(table, profile);
       String normRowKey = normalizeId(rowKey);
@@ -401,18 +303,6 @@ public final class CandidateTuningAnalyzer {
       }
     }
     return (fallback != null && !fallback.isBlank()) ? fallback : "<unset>";
-  }
-
-  private static boolean isStructuralTableCell(String table, String column) {
-    String normTable = stripCsvExt(table).toLowerCase(Locale.ROOT);
-    String normCol = normalizeId(column);
-    if (STRUCTURAL_HARDWARE_TABLES.contains(normTable)) {
-      return true;
-    }
-    if ("mechanisms".equals(normTable) && STRUCTURAL_MECHANISM_COLUMNS.contains(normCol)) {
-      return true;
-    }
-    return FluxFig.isStructuralParameterKey(column);
   }
 
   private static String evaluateSafetyVerdict(
@@ -537,10 +427,12 @@ public final class CandidateTuningAnalyzer {
         }
         if ("CRITICAL".equals(wd.severity())) {
           blocked = true;
-          reasons.add("CRITICAL system watch alert: " + wd.metricName() + " (" + wd.measuredValue() + ").");
+          reasons.add(
+              "CRITICAL system watch alert: " + wd.metricName() + " (" + wd.measuredValue() + ").");
         } else {
           warn = true;
-          reasons.add("WARN system watch alert: " + wd.metricName() + " (" + wd.measuredValue() + ").");
+          reasons.add(
+              "WARN system watch alert: " + wd.metricName() + " (" + wd.measuredValue() + ").");
         }
       }
       if (!hasLoopDecision
@@ -582,7 +474,8 @@ public final class CandidateTuningAnalyzer {
       return VERDICT_REVIEW;
     }
     reasons.add(
-        "All telemetry and structural safety gates passed (no brownouts, per-module drive stator <= 60 A, 0 critical watch alerts).");
+        "All telemetry and structural safety gates passed (no brownouts, per-module drive stator <="
+            + " 60 A, 0 critical watch alerts).");
     return VERDICT_READY;
   }
 

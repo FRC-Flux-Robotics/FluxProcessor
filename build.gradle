@@ -40,6 +40,7 @@ tasks.register('runFluxProcessorTests', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'frc.flux.processor.FluxProcessorTest'
     enableAssertions = true
+    jvmArgs '-Djava.awt.headless=true'
 }
 
 tasks.named('test') {

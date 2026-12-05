@@ -59,8 +59,7 @@ public final class FluxMcpServer {
       return;
     }
     if (hasWpiLogs(rootDir)) {
-      String id =
-          rootDir.getFileName() != null ? rootDir.getFileName().toString() : "current-run";
+      String id = rootDir.getFileName() != null ? rootDir.getFileName().toString() : "current-run";
       runDirsById.put(id, rootDir);
       return;
     }
@@ -78,11 +77,10 @@ public final class FluxMcpServer {
 
   private static boolean hasWpiLogs(Path dir) throws IOException {
     try (Stream<Path> s = Files.list(dir)) {
-      return s.anyMatch(
-          p -> {
-            String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
-            return (n.endsWith(".wpilog") && !n.equals("merged.wpilog")) || n.endsWith(".hoot");
-          });
+      return s.anyMatch(p -> {
+        String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+        return (n.endsWith(".wpilog") && !n.equals("merged.wpilog")) || n.endsWith(".hoot");
+      });
     }
   }
 
@@ -124,7 +122,8 @@ public final class FluxMcpServer {
             buildResult(
                 idRaw,
                 """
-                {"protocolVersion":"2024-11-05","serverInfo":{"name":"flux-processor-mcp","version":"2027.1.0"},"capabilities":{"tools":{}}}""");
+                {"protocolVersion":"2024-11-05","serverInfo":{"name":"flux-processor-mcp","version":"2027.1.0"},"capabilities":{"tools":{}}}\
+                """);
         case "ping" -> buildResult(idRaw, "{}");
         case "tools/list" -> buildResult(idRaw, buildToolsListJson());
         case "tools/call" -> handleToolCall(idRaw, requestJson);
@@ -225,7 +224,10 @@ public final class FluxMcpServer {
           if (firstSec < 0) {
             firstSec = pt.timeSec();
           }
-          worstVal = Double.isNaN(worstVal) ? val : (op.startsWith("<") ? Math.min(worstVal, val) : Math.max(worstVal, val));
+          worstVal =
+              Double.isNaN(worstVal)
+                  ? val
+                  : (op.startsWith("<") ? Math.min(worstVal, val) : Math.max(worstVal, val));
         }
       }
       return String.format(
@@ -254,7 +256,9 @@ public final class FluxMcpServer {
         extreme =
             Double.isNaN(extreme)
                 ? s.value()
-                : (op.startsWith("<") ? Math.min(extreme, s.value()) : Math.max(extreme, s.value()));
+                : (op.startsWith("<")
+                    ? Math.min(extreme, s.value())
+                    : Math.max(extreme, s.value()));
       }
     }
     return String.format(
@@ -309,11 +313,9 @@ public final class FluxMcpServer {
 
   private String toolCompareRuns(String argsJson) throws Exception {
     List<String> ids = new ArrayList<>(runDirsById.keySet());
-    String runA =
-        RunAnalyzer.extractJsonString(argsJson, "runA", !ids.isEmpty() ? ids.get(0) : "");
+    String runA = RunAnalyzer.extractJsonString(argsJson, "runA", !ids.isEmpty() ? ids.get(0) : "");
     String runB =
-        RunAnalyzer.extractJsonString(
-            argsJson, "runB", ids.size() > 1 ? ids.get(1) : runA);
+        RunAnalyzer.extractJsonString(argsJson, "runB", ids.size() > 1 ? ids.get(1) : runA);
     RunAnalysisReport repA = getReportForRun(resolveRunId(runA));
     RunAnalysisReport repB = getReportForRun(resolveRunId(runB));
     double deltaMinV =
@@ -375,8 +377,7 @@ public final class FluxMcpServer {
   }
 
   private String toolSearchVoiceNotes(String argsJson) throws Exception {
-    String query =
-        RunAnalyzer.extractJsonString(argsJson, "query", "").toLowerCase(Locale.ROOT);
+    String query = RunAnalyzer.extractJsonString(argsJson, "query", "").toLowerCase(Locale.ROOT);
     String roleFilter =
         RunAnalyzer.extractJsonString(argsJson, "role", "").toLowerCase(Locale.ROOT);
 
@@ -392,8 +393,7 @@ public final class FluxMcpServer {
                 || vc.sensorDiagnosis().toLowerCase(Locale.ROOT).contains(query)
                 || vc.correlatedEventSummary().toLowerCase(Locale.ROOT).contains(query);
         boolean matchRole =
-            roleFilter.isEmpty()
-                || vc.speakerRole().toLowerCase(Locale.ROOT).contains(roleFilter);
+            roleFilter.isEmpty() || vc.speakerRole().toLowerCase(Locale.ROOT).contains(roleFilter);
         if (matchQuery && matchRole) {
           if (!first) {
             sb.append(",");
@@ -522,22 +522,24 @@ public final class FluxMcpServer {
 
   private static String buildToolsListJson() {
     return """
-        {"tools":[
-          {"name":"list_entries","description":"Lists all .wpilog telemetry entries, types, and sample counts in a run."},
-          {"name":"find_condition","description":"Finds all timestamps where a telemetry topic crosses a threshold (<, <=, >, >=, ==)."},
-          {"name":"time_correlate","description":"Slices battery voltage, drive stator current, and chassis speed around a timestamp."},
-          {"name":"compare_runs","description":"Compares two runs (runA vs runB) across battery R_int, min voltage, stator current, and cycles."},
-          {"name":"moi_regression","description":"Runs Digital-Twin OLS regression for battery R_int, wheel radius, and mechanism (kS, kV, kA, kG)."},
-          {"name":"search_voice_notes","description":"Searches Driver/Operator/Coach voice notes and 6-second sensor lookback diagnoses."},
-          {"name":"get_camera_snapshots","description":"Lists event-triggered robot camera snapshots (cam-snapshots/*.jpg) for a run."},
-          {"name":"get_video_frames","description":"Computes synchronized match video jump links and [t-2s .. t+1s] frame windows."}
-        ]}"""
+    {"tools":[
+      {"name":"list_entries","description":"Lists all .wpilog telemetry entries, types, and sample counts in a run."},
+      {"name":"find_condition","description":"Finds all timestamps where a telemetry topic crosses a threshold (<, <=, >, >=, ==)."},
+      {"name":"time_correlate","description":"Slices battery voltage, drive stator current, and chassis speed around a timestamp."},
+      {"name":"compare_runs","description":"Compares two runs (runA vs runB) across battery R_int, min voltage, stator current, and cycles."},
+      {"name":"moi_regression","description":"Runs Digital-Twin OLS regression for battery R_int, wheel radius, and mechanism (kS, kV, kA, kG)."},
+      {"name":"search_voice_notes","description":"Searches Driver/Operator/Coach voice notes and 6-second sensor lookback diagnoses."},
+      {"name":"get_camera_snapshots","description":"Lists event-triggered robot camera snapshots (cam-snapshots/*.jpg) for a run."},
+      {"name":"get_video_frames","description":"Computes synchronized match video jump links and [t-2s .. t+1s] frame windows."}
+    ]}\
+    """
         .replace("\n", "")
         .replace("  ", "");
   }
 
   private static String extractJsonId(String json) {
-    // Strip nested "params" block if it precedes top-level "id" so nested "id" fields aren't matched
+    // Strip nested "params" block if it precedes top-level "id" so nested "id" fields aren't
+    // matched
     int depth = 0;
     boolean inString = false;
     StringBuilder topLevel = new StringBuilder(json.length());
@@ -598,9 +600,6 @@ public final class FluxMcpServer {
     if (s == null) {
       return "";
     }
-    return s.replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "");
+    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
   }
 }

@@ -3,14 +3,18 @@ package frc.flux.processor;
 import frc.flux.processor.analysis.BatteryAnalyzer;
 import frc.flux.processor.analysis.DigitalTwinCalibrator;
 import frc.flux.processor.analysis.RunAnalyzer;
+import frc.flux.processor.analysis.RunAnalyzer.AnalysisOutcome;
 import frc.flux.processor.hoot.HootConverter;
-import frc.flux.processor.mcp.FluxMcpServer;
+import frc.flux.processor.ingest.RunBundleReader;
+import frc.flux.processor.ingest.RunBundleReader.RunInputs;
 import frc.flux.processor.model.RobotProfile;
 import frc.flux.processor.model.RunAnalysisReport;
+import frc.flux.processor.model.RunAnalysisReport.AudioRecordingRef;
 import frc.flux.processor.model.RunAnalysisReport.CornerSlipMetrics;
 import frc.flux.processor.model.RunAnalysisReport.DrivetrainDiagnostics;
 import frc.flux.processor.report.AutoSimVideoRenderer;
 import frc.flux.processor.report.HtmlReportGenerator;
+import frc.flux.processor.report.MergedLogWriter;
 import frc.lib.fluxfig.FluxFig;
 import frc.lib.fluxfig.FluxWpiLogCodec;
 import frc.lib.fluxfig.FluxWpiLogCodec.Writer;
@@ -46,10 +50,48 @@ public final class FluxProcessorTest {
 
   private static final List<Path> TEMP_DIRS = new ArrayList<>();
 
-  private static Path createTempDir(String prefix) throws IOException {
+  static Path createTempDir(String prefix) throws IOException {
     Path dir = Files.createTempDirectory(prefix);
     TEMP_DIRS.add(dir);
     return dir;
+  }
+
+  @FunctionalInterface
+  private interface ThrowingTest {
+    void run() throws Exception;
+  }
+
+  private static int testsExecuted = 0;
+  private static int testsPassed = 0;
+
+  private static void runTest(String name, ThrowingTest test) throws Exception {
+    testsExecuted++;
+    test.run();
+    testsPassed++;
+    System.out.println("  [PASS] " + name);
+  }
+
+  private static RunAnalysisReport analyzeRun(
+      Path runDir, RobotProfile profile, boolean writeMerged) throws IOException {
+    return analyzeRun(runDir, runDir, runDir, null, profile, writeMerged);
+  }
+
+  private static RunAnalysisReport analyzeRun(
+      Path runDir,
+      Path outRunDir,
+      Path inputRoot,
+      Path configDir,
+      RobotProfile profile,
+      boolean writeMerged)
+      throws IOException {
+    String requestedName = profile != null ? profile.robotName() : "AUTO";
+    RunInputs inputs =
+        RunBundleReader.read(runDir, outRunDir, inputRoot, configDir, null, requestedName);
+    AnalysisOutcome outcome = RunAnalyzer.analyzeWithContext(inputs, profile);
+    if (writeMerged) {
+      MergedLogWriter.writeMergedLog(outRunDir.resolve("merged.wpilog"), inputs, outcome);
+    }
+    return outcome.report();
   }
 
   private static void cleanupTempDirs() {
@@ -59,43 +101,113 @@ public final class FluxProcessorTest {
       }
       try (Stream<Path> walk = Files.walk(root)) {
         walk.sorted(Comparator.reverseOrder())
-            .forEach(
-                p -> {
-                  try {
-                    Files.deleteIfExists(p);
-                  } catch (IOException ignored) {
-                  }
-                });
+            .forEach(p -> {
+              try {
+                Files.deleteIfExists(p);
+              } catch (IOException ignored) {
+              }
+            });
       } catch (IOException ignored) {
       }
     }
   }
 
   public static void main(String[] args) throws Exception {
+    testsExecuted = 0;
+    testsPassed = 0;
     try {
-      testWpiLogReadWriteRoundTrip();
-      testEndToEndSyntheticRunWithVoiceAndVideo();
-      testOtherTeamAdvantageKitAndDoubleArrayAutoDiscovery();
-      testOtherTeamCustomJsonProfileAndCustomPhoenix6Ids();
-      testOfflineSystemCoreWatchMetricsAndReportCard();
-      testFluxFigSnapshotAndFluxTrayRunMetaContract();
-      testShopStressGateElevatorCyclesAndWpilogOnlyWatchGuard();
-      testDigitalTwinCalibratorCsvWriteBack();
-      testMcpServerMultimodalTools();
-      testStudentAutoVideoRendererCli();
-      testBinaryAudioEmptyBatteryNoDataAndRecursiveHootDiscovery();
-      testRoboRioTotalLoopAndTraceTopicAlignment();
-      testTempDirZipCleanupAndCliParsing();
-      testReal2027AdvantageKitTopicsAndSwerveModulesCsv();
-      testCandidatePracticeTuningDiffAndPromoteGate();
-      testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates();
-      testDigitalTwinCalibratorGyroSpinArmCosineR2GateAndPidProtection();
-      testHtmlReportOfflineSafeAndXssClean();
-      testNoTelemetryRunIsNoDataAndNeverReadyToPromote();
-      testWarmupSpikesDoNotTriggerCriticalWhileSustainedPostWarmupDoes();
-      testZeroByteLogIsSkippedNotFatal();
-      testDrivetrainDiagnosticsSlipSysIdAndCanUtilization();
-      System.out.println("ALL FLUX PROCESSOR TESTS PASSED (22/22)");
+      runTest("testWpiLogReadWriteRoundTrip", FluxProcessorTest::testWpiLogReadWriteRoundTrip);
+      runTest(
+          "testEndToEndSyntheticRunWithVoiceAndVideo",
+          FluxProcessorTest::testEndToEndSyntheticRunWithVoiceAndVideo);
+      runTest(
+          "testOtherTeamAdvantageKitAndDoubleArrayAutoDiscovery",
+          FluxProcessorTest::testOtherTeamAdvantageKitAndDoubleArrayAutoDiscovery);
+      runTest(
+          "testOtherTeamCustomJsonProfileAndCustomPhoenix6Ids",
+          FluxProcessorTest::testOtherTeamCustomJsonProfileAndCustomPhoenix6Ids);
+      runTest(
+          "testOfflineSystemCoreWatchMetricsAndReportCard",
+          FluxProcessorTest::testOfflineSystemCoreWatchMetricsAndReportCard);
+      runTest(
+          "testFluxFigSnapshotAndFluxTrayRunMetaContract",
+          FluxProcessorTest::testFluxFigSnapshotAndFluxTrayRunMetaContract);
+      runTest(
+          "testShopStressGateElevatorCyclesAndWpilogOnlyWatchGuard",
+          FluxProcessorTest::testShopStressGateElevatorCyclesAndWpilogOnlyWatchGuard);
+      runTest(
+          "testDigitalTwinCalibratorCsvWriteBack",
+          FluxProcessorTest::testDigitalTwinCalibratorCsvWriteBack);
+      runTest(
+          "testMcpCliIsParkedWithExitCode2",
+          VisionSlamAndGatesTest::testMcpCliIsParkedWithExitCode2);
+      runTest(
+          "testStudentAutoVideoRendererCli", FluxProcessorTest::testStudentAutoVideoRendererCli);
+      runTest(
+          "testBinaryAudioEmptyBatteryNoDataAndRecursiveHootDiscovery",
+          FluxProcessorTest::testBinaryAudioEmptyBatteryNoDataAndRecursiveHootDiscovery);
+      runTest(
+          "testRoboRioTotalLoopAndTraceTopicAlignment",
+          FluxProcessorTest::testRoboRioTotalLoopAndTraceTopicAlignment);
+      runTest(
+          "testTempDirZipCleanupAndCliParsing",
+          FluxProcessorTest::testTempDirZipCleanupAndCliParsing);
+      runTest(
+          "testReal2027AdvantageKitTopicsAndSwerveModulesCsv",
+          FluxProcessorTest::testReal2027AdvantageKitTopicsAndSwerveModulesCsv);
+      runTest(
+          "testCandidatePracticeTuningDiffAndPromoteGate",
+          FluxProcessorTest::testCandidatePracticeTuningDiffAndPromoteGate);
+      runTest(
+          "testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates",
+          FluxProcessorTest
+              ::testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates);
+      runTest(
+          "testDigitalTwinCalibratorGyroSpinArmCosineR2GateAndPidProtection",
+          FluxProcessorTest::testDigitalTwinCalibratorGyroSpinArmCosineR2GateAndPidProtection);
+      runTest(
+          "testHtmlReportOfflineSafeAndXssClean",
+          FluxProcessorTest::testHtmlReportOfflineSafeAndXssClean);
+      runTest(
+          "testNoTelemetryRunIsNoDataAndNeverReadyToPromote",
+          FluxProcessorTest::testNoTelemetryRunIsNoDataAndNeverReadyToPromote);
+      runTest(
+          "testWarmupSpikesDoNotTriggerCriticalWhileSustainedPostWarmupDoes",
+          FluxProcessorTest::testWarmupSpikesDoNotTriggerCriticalWhileSustainedPostWarmupDoes);
+      runTest(
+          "testZeroByteLogIsSkippedNotFatal", FluxProcessorTest::testZeroByteLogIsSkippedNotFatal);
+      runTest(
+          "testDrivetrainDiagnosticsSlipSysIdAndCanUtilization",
+          FluxProcessorTest::testDrivetrainDiagnosticsSlipSysIdAndCanUtilization);
+      runTest(
+          "testCameraExtrinsicSolverSpinOcclusionAndSignInversion",
+          VisionSlamAndGatesTest::testCameraExtrinsicSolverSpinOcclusionAndSignInversion);
+      runTest(
+          "testAprilTagFieldSlamSolver6TagsCheckDistAndSvg",
+          VisionSlamAndGatesTest::testAprilTagFieldSlamSolver6TagsCheckDistAndSvg);
+      runTest(
+          "testReportMetricsIdenticalWithAndWithoutMerge",
+          VisionSlamAndGatesTest::testReportMetricsIdenticalWithAndWithoutMerge);
+      runTest(
+          "testInvalidConfigsFolderIsReportedNotSkipped",
+          VisionSlamAndGatesTest::testInvalidConfigsFolderIsReportedNotSkipped);
+      runTest(
+          "testEachPromoteBlockCauseBlocksAlone",
+          VisionSlamAndGatesTest::testEachPromoteBlockCauseBlocksAlone);
+      runTest(
+          "testAudioLinkNoAutoTelemetryAndEmptyAllianceFallback",
+          VisionSlamAndGatesTest::testAudioLinkNoAutoTelemetryAndEmptyAllianceFallback);
+      runTest(
+          "testShopStressNoDataWindowingAndScoringStates",
+          VisionSlamAndGatesTest::testShopStressNoDataWindowingAndScoringStates);
+      runTest(
+          "testSystemHealthDynamicLoopPeriodAndNoSummedMaxima",
+          VisionSlamAndGatesTest::testSystemHealthDynamicLoopPeriodAndNoSummedMaxima);
+      runTest(
+          "testHootConverterWindowsPathAndNoTmpLookup",
+          VisionSlamAndGatesTest::testHootConverterWindowsPathAndNoTmpLookup);
+      System.out.println(
+          "ALL FLUX PROCESSOR TESTS PASSED (" + testsPassed + "/" + testsExecuted + ")");
     } finally {
       cleanupTempDirs();
     }
@@ -120,8 +232,7 @@ public final class FluxProcessorTest {
     assertTrue(parsed.getBooleanSeries("RobotEnable").size() == 1, "Expected 1 boolean sample");
     assertTrue(parsed.getDoubleSeries("Voltage").size() == 2, "Expected 2 double samples");
     assertTrue(
-        Math.abs(parsed.getDoubleSeries("Voltage").get(1).value() - 11.8) < 1e-6,
-        "Expected 11.8V");
+        Math.abs(parsed.getDoubleSeries("Voltage").get(1).value() - 11.8) < 1e-6, "Expected 11.8V");
   }
 
   public static void testEndToEndSyntheticRunWithVoiceAndVideo() throws Exception {
@@ -202,13 +313,11 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.FUEL, true);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.FUEL, true);
 
     assertTrue("Thor".equals(report.namedBattery()), "Expected Named Battery Thor");
     assertTrue(
-        "CRITICAL".equals(report.overallVerdict()),
-        "Expected CRITICAL verdict due to 6.65V sag");
+        "CRITICAL".equals(report.overallVerdict()), "Expected CRITICAL verdict due to 6.65V sag");
     assertTrue(
         report.shots().size() == 1, "Expected 1 detected shot, got " + report.shots().size());
     assertTrue(
@@ -227,8 +336,8 @@ public final class FluxProcessorTest {
         !mergedLog.getDoubleSeries("/Odometry/Robot.x").isEmpty(),
         "Expected /Odometry/Robot struct:Pose2d in merged.wpilog");
     assertTrue(
-        !mergedLog.getDoubleSeries("/FuelSim/Fuels.count").isEmpty(),
-        "Expected /FuelSim/Fuels struct:Translation3d[] in merged.wpilog");
+        !mergedLog.getDoubleSeries("/FluxAudit/BatteryVoltage").isEmpty(),
+        "Expected /FluxAudit/BatteryVoltage in merged.wpilog");
     assertTrue(
         mergedLog.entriesByName().containsKey("/.schema/struct:Pose2d")
             && mergedLog.entriesByName().containsKey("/.schema/struct:Translation3d"),
@@ -238,13 +347,10 @@ public final class FluxProcessorTest {
     HtmlReportGenerator.writeRunReport(report, reportHtml);
     HtmlReportGenerator.writeBatchSummary(List.of(report), runDir);
     assertTrue(Files.exists(reportHtml), "Expected report.html to be generated");
-    assertTrue(
-        report.fuelSim() != null && !report.fuelSim().frames().isEmpty(),
-        "Expected 3D FuelSim frames in RunAnalysisReport");
     String htmlContent = Files.readString(reportHtml, StandardCharsets.UTF_8);
     assertTrue(
-        htmlContent.contains("sim3dCanvas") && htmlContent.contains("sim3dFrames"),
-        "Expected interactive 3D FuelSim canvas player in report.html");
+        htmlContent.contains("timelineCanvas") && htmlContent.contains("Profile Source:"),
+        "Expected offline timeline canvas and resolved Profile Source in report.html");
     assertTrue(Files.exists(runDir.resolve("runs-index.html")), "Expected runs-index.html");
     assertTrue(
         Files.exists(runDir.resolve("batteries-health.csv")), "Expected batteries-health.csv");
@@ -252,20 +358,15 @@ public final class FluxProcessorTest {
 
   public static void testOtherTeamAdvantageKitAndDoubleArrayAutoDiscovery() throws Exception {
     Path runDir = createTempDir("other-team-akit-test");
-    try (Writer akit =
-        new Writer(runDir.resolve("akit_match.wpilog"), "AdvantageKit")) {
+    try (Writer akit = new Writer(runDir.resolve("akit_match.wpilog"), "AdvantageKit")) {
       int eRobot = akit.startEntry("/AdvantageKit/Robot", "string", "", 0L);
       int eEnable = akit.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
       int eVolt = akit.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
       int eDriveAmpsArr = akit.startEntry("/Drive/DriveCurrentAmps", "double[]", "", 0L);
-      int eMod0Vel =
-          akit.startEntry("/Drive/Module0/DriveVelocityMetersPerSec", "double", "", 0L);
-      int eMod1Vel =
-          akit.startEntry("/Drive/Module1/DriveVelocityMetersPerSec", "double", "", 0L);
-      int eMod2Vel =
-          akit.startEntry("/Drive/Module2/DriveVelocityMetersPerSec", "double", "", 0L);
-      int eMod3Vel =
-          akit.startEntry("/Drive/Module3/DriveVelocityMetersPerSec", "double", "", 0L);
+      int eMod0Vel = akit.startEntry("/Drive/Module0/DriveVelocityMetersPerSec", "double", "", 0L);
+      int eMod1Vel = akit.startEntry("/Drive/Module1/DriveVelocityMetersPerSec", "double", "", 0L);
+      int eMod2Vel = akit.startEntry("/Drive/Module2/DriveVelocityMetersPerSec", "double", "", 0L);
+      int eMod3Vel = akit.startEntry("/Drive/Module3/DriveVelocityMetersPerSec", "double", "", 0L);
       int eFlywheelVel = akit.startEntry("/Flywheel/VelocityRps", "double", "", 0L);
       int eFlywheelAmps = akit.startEntry("/Flywheel/CurrentAmps", "double", "", 0L);
       int eFeederAmps = akit.startEntry("/Feeder/CurrentAmps", "double", "", 0L);
@@ -292,8 +393,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, true);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, true);
 
     assertTrue(
         "ALPHA_6328".equals(report.robotName()),
@@ -303,8 +403,7 @@ public final class FluxProcessorTest {
         "Expected 4 auto-discovered AdvantageKit swerve corners");
     assertTrue(
         Math.abs(report.peakSpeedMps() - 3.8) < 0.1,
-        "Expected 3.8 m/s peak speed from AdvantageKit m/s topics, got "
-            + report.peakSpeedMps());
+        "Expected 3.8 m/s peak speed from AdvantageKit m/s topics, got " + report.peakSpeedMps());
     assertTrue(
         report.shots().size() == 1,
         "Expected 1 detected shot from generic /Flywheel + /Feeder subsystems, got "
@@ -365,18 +464,14 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
 
     assertTrue(
-        "KRAKEN_254".equals(report.robotName()),
-        "Expected KRAKEN_254 from robot-profile.json");
+        "KRAKEN_254".equals(report.robotName()), "Expected KRAKEN_254 from robot-profile.json");
     assertTrue(report.swerveCorners().get(0).driveId() == 10, "Expected FL driveId 10");
+    assertTrue(report.mechanisms().size() == 3, "Expected 3 custom mechanisms from JSON profile");
     assertTrue(
-        report.mechanisms().size() == 3, "Expected 3 custom mechanisms from JSON profile");
-    assertTrue(
-        report.shots().size() == 1,
-        "Expected 1 shot detected on custom Launcher 51 + Kicker 52");
+        report.shots().size() == 1, "Expected 1 shot detected on custom Launcher 51 + Kicker 52");
     assertTrue(
         Math.abs(report.shots().get(0).hoodPositionRot() - 14.5) < 1e-6,
         "Expected Elevator position 14.5 captured during shot");
@@ -434,8 +529,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
     assertTrue(
         report.systemHealth() != null,
         "Expected systemHealth to be populated from system-snapshot.txt");
@@ -461,7 +555,8 @@ public final class FluxProcessorTest {
     String snapshot = fig.getEffectiveSnapshot();
 
     Path runDir = createTempDir("fluxfig-snapshot-test");
-    // Write unified robot/FluxTray run-meta.json format with spaces in batteryName and JSON voiceNotes array
+    // Write unified robot/FluxTray run-meta.json format with spaces in batteryName and JSON
+    // voiceNotes array
     Files.writeString(
         runDir.resolve("run-meta.json"),
         """
@@ -506,8 +601,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
 
     assertTrue(
         "COMP_2027".equals(report.robotName()),
@@ -519,7 +613,8 @@ public final class FluxProcessorTest {
         report.mechanisms().size() >= 2,
         "Expected Elevator and Arm mechanisms hydrated from FluxFig snapshot");
     assertTrue(
-        report.elevatorCycles().size() == 1 && "L4".equals(report.elevatorCycles().get(0).targetLevel()),
+        report.elevatorCycles().size() == 1
+            && "L4".equals(report.elevatorCycles().get(0).targetLevel()),
         "Expected 1 L4 ElevatorCycleEvent");
     assertTrue(
         !report.voiceCorrelations().isEmpty()
@@ -561,8 +656,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
 
     assertTrue(
         report.shopStressGate() != null && report.shopStressGate().present(),
@@ -579,7 +673,8 @@ public final class FluxProcessorTest {
             && report.systemHealth().controllerType().contains("WPILOG-ONLY")
             && Double.isNaN(report.systemHealth().totalCpuPct())
             && Double.isNaN(report.systemHealth().freeStorageMb()),
-        "Expected .wpilog-only run without system-snapshot.txt not to fabricate fake SystemCore CPU/storage stats");
+        "Expected .wpilog-only run without system-snapshot.txt not to fabricate fake SystemCore"
+            + " CPU/storage stats");
   }
 
   public static void testDigitalTwinCalibratorCsvWriteBack() throws Exception {
@@ -634,8 +729,7 @@ public final class FluxProcessorTest {
       log.appendDouble(eCoupling, 8_000_000L, 3.4500);
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
     DigitalTwinCalibrator.SimCalibrationSummary summary =
         DigitalTwinCalibrator.calibrateAndWrite(
             List.of(report), List.of(runDir), cfgDir, runDir, "COMP_2027");
@@ -661,103 +755,6 @@ public final class FluxProcessorTest {
         "Expected batteries.csv 2027-B01 nominalRintMilliOhms updated near 19.0 mOhm");
   }
 
-  public static void testMcpServerMultimodalTools() throws Exception {
-    Path wsDir = createTempDir("flux-mcp-test");
-    Path runA = wsDir.resolve("run_A");
-    Path runB = wsDir.resolve("run_B");
-    Files.createDirectories(runA.resolve("cam-snapshots"));
-    Files.createDirectories(runB);
-
-    Files.writeString(
-        runA.resolve("cam-snapshots").resolve("limelightsc1_t3.50s_jump.jpg"),
-        "FAKE_JPG",
-        StandardCharsets.UTF_8);
-    Files.writeString(
-        runA.resolve("run-meta.json"),
-        """
-        {
-          "batteryName": "Thor",
-          "videoUrl": "https://youtu.be/abc123xyz",
-          "videoOffsetSec": 5.0,
-          "voiceNotes": [
-            { "role": "DRIVER", "timeSec": 4.0, "text": "Pose jumped near center truss" }
-          ]
-        }
-        """,
-        StandardCharsets.UTF_8);
-
-    for (Path dir : List.of(runA, runB)) {
-      try (Writer w = new Writer(dir.resolve("match.wpilog"), "MCP")) {
-        int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
-        int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
-        for (int i = 1; i <= 25; i++) {
-          long ts = i * 200_000L;
-          w.appendBoolean(eEnable, ts, true);
-          double v = (dir.equals(runA) && i == 15) ? 6.60 : 12.1;
-          w.appendDouble(eVolt, ts, v);
-        }
-      }
-    }
-
-    FluxMcpServer mcp = new FluxMcpServer(wsDir, RobotProfile.AUTO);
-
-    String initResp = mcp.handleRequest("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
-    assertTrue(
-        initResp.contains("\"flux-processor-mcp\""), "Expected MCP serverInfo in initialize");
-
-    String listResp = mcp.handleRequest("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
-    for (String tool :
-        List.of(
-            "list_entries",
-            "find_condition",
-            "time_correlate",
-            "compare_runs",
-            "moi_regression",
-            "search_voice_notes",
-            "get_camera_snapshots",
-            "get_video_frames")) {
-      assertTrue(listResp.contains("\"" + tool + "\""), "Expected tool " + tool + " in tools/list");
-    }
-
-    String findResp =
-        mcp.handleRequest(
-            """
-            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_condition","arguments":{"runId":"run_A","topic":"/SystemStats/BatteryVoltage","operator":"<","threshold":7.0}}}""");
-    assertTrue(
-        findResp.contains("\\\"matchingSamples\\\":1") && findResp.contains("\"isError\":false"),
-        "Expected 1 sample < 7.0V in find_condition, got: " + findResp);
-
-    String voiceResp =
-        mcp.handleRequest(
-            """
-            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_voice_notes","arguments":{"query":"truss"}}}""");
-    assertTrue(
-        voiceResp.contains("Pose jumped near center truss"),
-        "Expected voice note match in search_voice_notes");
-
-    String snapResp =
-        mcp.handleRequest(
-            """
-            {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_camera_snapshots","arguments":{"runId":"run_A"}}}""");
-    assertTrue(
-        snapResp.contains("limelightsc1_t3.50s_jump.jpg") && snapResp.contains("POSE_JUMP"),
-        "Expected camera snapshot in get_camera_snapshots");
-
-    String cmpResp =
-        mcp.handleRequest(
-            """
-            {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"compare_runs","arguments":{"runA":"run_A","runB":"run_B"}}}""");
-    assertTrue(
-        cmpResp.contains("deltaMinVoltage"), "Expected deltaMinVoltage in compare_runs");
-
-    String vidResp =
-        mcp.handleRequest(
-            """
-            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_video_frames","arguments":{"runId":"run_A","timestampSec":4.0}}}""");
-    assertTrue(
-        vidResp.contains("youtu.be/abc123xyz?t="), "Expected YouTube jump link in get_video_frames");
-  }
-
   public static void testStudentAutoVideoRendererCli() throws Exception {
     Path autoDir = createTempDir("flux-auto-render-test");
     Path jsonFile = autoDir.resolve("student-auto-frames.json");
@@ -767,9 +764,35 @@ public final class FluxProcessorTest {
             new AutoSimVideoRenderer.AutoFrame(
                 0.00, 1.90, 4.10, 0.02, 0.0, 0.0, 0.0, 3.2, 0.0, 0.0, 12.6, 5.0, 45.0, "SHOOTING"),
             new AutoSimVideoRenderer.AutoFrame(
-                0.04, 1.95, 4.05, 0.05, 1.2, -1.2, 0.4, 3.2, 0.0, 30.0, 12.4, 35.0, 46.0, "INTAKING"),
+                0.04,
+                1.95,
+                4.05,
+                0.05,
+                1.2,
+                -1.2,
+                0.4,
+                3.2,
+                0.0,
+                30.0,
+                12.4,
+                35.0,
+                46.0,
+                "INTAKING"),
             new AutoSimVideoRenderer.AutoFrame(
-                0.08, 2.05, 3.95, 0.10, 1.5, -1.5, 0.5, 3.5, 0.1, 30.0, 12.3, 42.0, 47.0, "SHOOTING"));
+                0.08,
+                2.05,
+                3.95,
+                0.10,
+                1.5,
+                -1.5,
+                0.5,
+                3.5,
+                0.1,
+                30.0,
+                12.3,
+                42.0,
+                47.0,
+                "SHOOTING"));
     List<AutoSimVideoRenderer.ShotArc> shots =
         List.of(
             new AutoSimVideoRenderer.ShotArc(
@@ -788,9 +811,7 @@ public final class FluxProcessorTest {
         "Start pose error 1.25 m exceeds limit 0.50 m");
 
     FluxProcessorMain.main(
-        new String[] {
-          "--render-auto", jsonFile.toString(), "--out", autoDir.toString()
-        });
+        new String[] {"--render-auto", jsonFile.toString(), "--out", autoDir.toString()});
 
     Path htmlPath = autoDir.resolve("student-auto.html");
     assertTrue(
@@ -801,10 +822,13 @@ public final class FluxProcessorTest {
         htmlText.contains("<link rel=\"icon\"")
             && htmlText.contains("FLOOR_BALLS")
             && htmlText.contains("2026 BLUE HUB (Z=1.83m)")
+            && htmlText.contains("4.626")
+            && htmlText.contains("4.035")
             && htmlText.contains("BLUE DEPOT")
             && htmlText.contains("HUB SCORES:")
             && htmlText.contains("Start pose error 1.25 m"),
-        "Expected student-auto.html to include favicon, 3D Blue Hub, Blue Depot, floor balls, Hub score HUD, and SafeAuto warning banner");
+        "Expected student-auto.html to include favicon, 3D Blue Hub at (4.626, 4.035), Blue Depot,"
+            + " floor balls, Hub score HUD, and SafeAuto warning banner");
 
     Path starterDir = createTempDir("flux-auto-starter-test");
     Path starterJson = starterDir.resolve("student-auto-frames.json");
@@ -862,8 +886,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
     assertTrue(
         "NO DATA".equals(report.battery().healthGrade())
             && Double.isNaN(report.battery().estimatedRintMilliOhms()),
@@ -875,21 +898,29 @@ public final class FluxProcessorTest {
         html.contains("NO DATA") && !html.contains("NaN mΩ"),
         "HTML report must render NO DATA / N/A rather than NaN mΩ");
 
-    // Verify recursive Files.walk discovery of nested .hoot files.
+    // Verify recursive Files.walk discovery of nested .hoot files using a pure-Java ProcessRunner
+    // Port (cross-platform, zero bash/python3 dependency).
     Path nestedDir = runDir.resolve("usb_drive/Drivetrain");
     Files.createDirectories(nestedDir);
-    Files.writeString(nestedDir.resolve("rio_2026-11-20.hoot"), "FAKE_HOOT", StandardCharsets.UTF_8);
-    Path mockOwlet = runDir.resolve("mock-owlet.sh");
     Files.writeString(
-        mockOwlet,
-        "#!/usr/bin/env bash\n"
-            + "if [ \"$2\" = \"-S\" ]; then echo 'RobotEnable : 1'; exit 0; fi\n"
-            + "OUT=\"$2\"\n"
-            + "python3 -c 'import pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes(b\"WPILOG\" + b\"\\x00\"*1200)' \"$OUT\"\n",
-        StandardCharsets.UTF_8);
-    mockOwlet.toFile().setExecutable(true);
+        nestedDir.resolve("rio_2026-11-20.hoot"), "FAKE_HOOT", StandardCharsets.UTF_8);
+    Path stubOwlet = runDir.resolve("owlet-stub");
+    Files.writeString(stubOwlet, "stub", StandardCharsets.UTF_8);
+    HootConverter.ProcessRunner javaMockRunner =
+        cmd -> {
+          if (cmd.size() >= 3 && "-S".equals(cmd.get(2))) {
+            return new HootConverter.ProcessResult(0, "RobotEnable : 1\n");
+          }
+          Path outFile = Path.of(cmd.get(2));
+          byte[] payload = new byte[1206];
+          byte[] hdr = "WPILOG".getBytes(StandardCharsets.US_ASCII);
+          System.arraycopy(hdr, 0, payload, 0, hdr.length);
+          Files.write(outFile, payload);
+          return new HootConverter.ProcessResult(0, "OK\n");
+        };
     Path convOut = createTempDir("flux-hoot-out");
-    List<Path> converted = HootConverter.convertDirectoryIfNeeded(runDir, convOut, mockOwlet);
+    List<Path> converted =
+        HootConverter.convertDirectoryIfNeeded(runDir, convOut, stubOwlet, javaMockRunner);
     assertTrue(
         converted.size() == 1
             && converted
@@ -897,14 +928,15 @@ public final class FluxProcessorTest {
                 .getFileName()
                 .toString()
                 .equals("usb_drive_Drivetrain_rio_2026-11-20.wpilog"),
-        "Expected recursive HootConverter to convert nested .hoot file, got " + converted);
+        "Expected recursive HootConverter to convert nested .hoot file via pure-Java runner, got "
+            + converted);
 
-    // End-to-end ZIP ingestion check matching FluxTray M1.8/M1.9 output layout.
-    Path zipBundle = createTempDir("flux-zip-ingest").resolve("match-logs_2026-11-20_180000_FUEL.zip");
+    // End-to-end ZIP ingestion check matching FluxTray output layout WITH default merge enabled.
+    Path zipBundle =
+        createTempDir("flux-zip-ingest").resolve("match-logs_2026-11-20_180000_FUEL.zip");
     try (java.util.zip.ZipOutputStream zos =
         new java.util.zip.ZipOutputStream(Files.newOutputStream(zipBundle))) {
-      for (String fname :
-          List.of("fuel_run.wpilog", "mentor-audio.wav", "audio-sync.json")) {
+      for (String fname : List.of("fuel_run.wpilog", "mentor-audio.wav", "audio-sync.json")) {
         zos.putNextEntry(new java.util.zip.ZipEntry("run_ct_01/" + fname));
         Files.copy(runDir.resolve(fname), zos);
         zos.closeEntry();
@@ -916,14 +948,18 @@ public final class FluxProcessorTest {
       zos.closeEntry();
     }
     Path zipOut = createTempDir("flux-zip-out");
-    FluxProcessorMain.main(
-        new String[] {zipBundle.toString(), "--out", zipOut.toString(), "--no-merge"});
+    FluxProcessorMain.main(new String[] {zipBundle.toString(), "--out", zipOut.toString()});
     Path zipReport = zipOut.resolve("run_ct_01").resolve("report.html");
-    assertTrue(Files.isRegularFile(zipReport), "FluxProcessor CLI ingested FluxTray ZIP cleanly");
+    Path zipMerged = zipOut.resolve("run_ct_01").resolve("merged.wpilog");
+    assertTrue(
+        Files.isRegularFile(zipReport) && Files.isRegularFile(zipMerged),
+        "FluxProcessor CLI default ZIP path must emit both report.html and merged.wpilog");
     String zipHtml = Files.readString(zipReport, StandardCharsets.UTF_8);
     assertTrue(
-        zipHtml.contains("ROBORIO") && zipHtml.contains("NOT MEASURED"),
-        "FluxProcessor report preserves truthful ROBORIO snapshot with NOT MEASURED absent fields");
+        zipHtml.contains("ROBORIO")
+            && zipHtml.contains("NOT MEASURED")
+            && zipHtml.contains("mentor-audio.wav"),
+        "FluxProcessor report preserves truthful ROBORIO snapshot and mentor-audio.wav player");
   }
 
   public static void testRoboRioTotalLoopAndTraceTopicAlignment() throws Exception {
@@ -964,7 +1000,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report = RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
     assertTrue(report.systemHealth() != null, "Expected roboRIO systemHealth populated");
     assertTrue(
         Math.abs(report.systemHealth().loopMedianMs() - 8.0) < 0.2,
@@ -1015,7 +1051,12 @@ public final class FluxProcessorTest {
     int codeWithOut =
         FluxProcessorMain.runCli(
             new String[] {
-              zipFile.toString(), "--out", explicitOut.toString(), "--robot", "COMP_2027", "--no-merge"
+              zipFile.toString(),
+              "--out",
+              explicitOut.toString(),
+              "--robot",
+              "COMP_2027",
+              "--no-merge"
             });
     assertTrue(codeWithOut == 0, "Expected exit code 0 for ZIP with --out");
     assertTrue(
@@ -1028,7 +1069,8 @@ public final class FluxProcessorTest {
     }
     assertTrue(
         parentAfterWithOut.size() == 1 && parentAfterWithOut.get(0).equals(zipFile),
-        "ZIP parent folder must remain untouched (no *_extracted dir), found: " + parentAfterWithOut);
+        "ZIP parent folder must remain untouched (no *_extracted dir), found: "
+            + parentAfterWithOut);
 
     int codeNoOut =
         FluxProcessorMain.runCli(
@@ -1047,7 +1089,8 @@ public final class FluxProcessorTest {
         RobotProfile.fromPresetName("COMP_2027").corners().size() == 4
             && RobotProfile.fromPresetName("PRACTICE_2027").corners().size() == 4
             && RobotProfile.fromPresetName("CHASSIS_3").corners().size() == 4,
-        "Built-in 2027 presets must resolve 4 swerve corners without falling into an empty profile");
+        "Built-in 2027 presets must resolve 4 swerve corners without falling into an empty"
+            + " profile");
 
     Path calRunDir = createTempDir("flux-cli-calsim-run");
     Files.copy(scratchLog, calRunDir.resolve("akit_2027.wpilog"));
@@ -1078,18 +1121,21 @@ public final class FluxProcessorTest {
     Path runDir = createTempDir("flux-2027-akit-topics");
     try (Writer w = new Writer(runDir.resolve("akit_2027_real.wpilog"), "AdvantageKit")) {
       int eEnable = w.startEntry("/AdvantageKit/DriverStation/Enabled", "boolean", "", 0L);
-      int eSnap = w.startEntry("/AdvantageKit/RealOutputs/FluxFig/EffectiveSnapshot", "string", "", 0L);
+      int eSnap =
+          w.startEntry("/AdvantageKit/RealOutputs/FluxFig/EffectiveSnapshot", "string", "", 0L);
       int eCfgSha = w.startEntry("/RealMetadata/ConfigSHA256", "string", "", 0L);
       int ePdhVolt = w.startEntry("/AdvantageKit/PowerDistribution/Voltage", "double", "", 0L);
       int ePdhAmps = w.startEntry("/AdvantageKit/PowerDistribution/TotalCurrent", "double", "", 0L);
       int eBattVolt = w.startEntry("/AdvantageKit/Battery/VoltageVolts", "double", "", 0L);
       int eBattAmps = w.startEntry("/AdvantageKit/Battery/CurrentAmps", "double", "", 0L);
-      int eLoopMs = w.startEntry("/AdvantageKit/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
+      int eLoopMs =
+          w.startEntry("/AdvantageKit/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
       int eDriveSupplyTotal =
           w.startEntry("/AdvantageKit/RealOutputs/Drive/TotalSupplyCurrentAmps", "double", "", 0L);
       int ePose = w.startEntry("/AdvantageKit/RealOutputs/Drive/Pose", "struct:Pose2d", "", 0L);
       int eSpeeds =
-          w.startEntry("/AdvantageKit/RealOutputs/Drive/ChassisSpeeds", "struct:ChassisSpeeds", "", 0L);
+          w.startEntry(
+              "/AdvantageKit/RealOutputs/Drive/ChassisSpeeds", "struct:ChassisSpeeds", "", 0L);
 
       int[] eModStator = new int[4];
       int[] eModSupply = new int[4];
@@ -1098,15 +1144,19 @@ public final class FluxProcessorTest {
       int[] eTurnStator = new int[4];
       for (int m = 0; m < 4; m++) {
         eModStator[m] =
-            w.startEntry("/AdvantageKit/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+            w.startEntry(
+                "/AdvantageKit/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
         eModSupply[m] =
-            w.startEntry("/AdvantageKit/Drive/Module" + m + "/DriveSupplyCurrentAmps", "double", "", 0L);
+            w.startEntry(
+                "/AdvantageKit/Drive/Module" + m + "/DriveSupplyCurrentAmps", "double", "", 0L);
         eModVel[m] =
-            w.startEntry("/AdvantageKit/Drive/Module" + m + "/DriveVelocityRadPerSec", "double", "", 0L);
+            w.startEntry(
+                "/AdvantageKit/Drive/Module" + m + "/DriveVelocityRadPerSec", "double", "", 0L);
         eModPos[m] =
             w.startEntry("/AdvantageKit/Drive/Module" + m + "/DrivePositionRad", "double", "", 0L);
         eTurnStator[m] =
-            w.startEntry("/AdvantageKit/Drive/Module" + m + "/TurnStatorCurrentAmps", "double", "", 0L);
+            w.startEntry(
+                "/AdvantageKit/Drive/Module" + m + "/TurnStatorCurrentAmps", "double", "", 0L);
       }
 
       int eElevPos = w.startEntry("/AdvantageKit/Elevator/PositionRotations", "double", "", 0L);
@@ -1150,7 +1200,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report = RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.AUTO, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.AUTO, false);
     assertTrue("COMP_2027".equals(report.robotName()), "Expected COMP_2027 hydrated from snapshot");
     assertTrue(
         "sha2027deadbeef".equals(report.configSha()),
@@ -1160,7 +1210,8 @@ public final class FluxProcessorTest {
         "Expected swerve_modules.csv FL driveId=11 hydrated from EffectiveSnapshot");
     assertTrue(
         Math.abs(report.peakSpeedMps() - (60.0 * 0.0508)) < 0.1,
-        "Expected peakSpeedMps ~3.048 m/s from DriveVelocityRadPerSec, got " + report.peakSpeedMps());
+        "Expected peakSpeedMps ~3.048 m/s from DriveVelocityRadPerSec, got "
+            + report.peakSpeedMps());
     assertTrue(
         Double.isFinite(report.battery().estimatedRintMilliOhms())
             && Math.abs(report.battery().estimatedRintMilliOhms() - 17.0) < 2.0,
@@ -1171,7 +1222,8 @@ public final class FluxProcessorTest {
         "Expected loopMedianMs ~9.5 ms from /AdvantageKit/RealOutputs/Performance/TotalLoopMs");
     assertTrue(
         report.mechanisms().stream()
-            .anyMatch(m -> "Elevator".equals(m.name()) && Math.abs(m.peakStatorAmps() - 25.0) < 0.5),
+            .anyMatch(
+                m -> "Elevator".equals(m.name()) && Math.abs(m.peakStatorAmps() - 25.0) < 0.5),
         "Expected Elevator mechanism metrics from /AdvantageKit/Elevator/* topics");
   }
 
@@ -1184,14 +1236,16 @@ public final class FluxProcessorTest {
     String cleanSnapshot = tuningFig.getEffectiveSnapshot();
 
     Path cleanRunDir = createTempDir("flux-tuning-ready");
-    Files.writeString(cleanRunDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    Files.writeString(
+        cleanRunDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
     try (Writer w = new Writer(cleanRunDir.resolve("practice.wpilog"), "AdvantageKit")) {
       int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
       int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
       int eLoop = w.startEntry("/RealOutputs/Performance/TotalLoopMs", "double", "", 0L);
       int[] eStator = new int[4];
       for (int m = 0; m < 4; m++) {
-        eStator[m] = w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
       }
       for (int i = 1; i <= 25; i++) {
         long ts = i * 200_000L;
@@ -1206,8 +1260,7 @@ public final class FluxProcessorTest {
 
     Path cleanOut = createTempDir("flux-tuning-ready-out");
     RunAnalysisReport cleanReport =
-        RunAnalyzer.analyzeRunDirectory(
-            cleanRunDir, cleanOut, cleanRunDir, cfgDir, RobotProfile.COMP_2027, false);
+        analyzeRun(cleanRunDir, cleanOut, cleanRunDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         cleanReport.candidateTuning() != null && cleanReport.candidateTuning().present(),
         "Expected CandidateTuningReview when tuned-snapshot.txt is present");
@@ -1267,7 +1320,8 @@ public final class FluxProcessorTest {
       int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
       int[] eStator = new int[4];
       for (int m = 0; m < 4; m++) {
-        eStator[m] = w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
       }
       for (int i = 1; i <= 20; i++) {
         long ts = i * 200_000L;
@@ -1280,7 +1334,7 @@ public final class FluxProcessorTest {
     }
 
     RunAnalysisReport blockedReport =
-        RunAnalyzer.analyzeRunDirectory(
+        analyzeRun(
             blockedRunDir, blockedRunDir, blockedRunDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         blockedReport.candidateTuning() != null
@@ -1293,8 +1347,9 @@ public final class FluxProcessorTest {
         "Expected driveStatorLimitAmps flagged as structural");
   }
 
-  public static void testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates()
-      throws Exception {
+  public static void
+      testTelemetryTruthfulnessHootScaleNoSyntheticVoltageMultiEnableAndBatteryGates()
+          throws Exception {
     // Phoenix 6 drive wheel-scale (2027) vs legacy rotor-scale (2026 FUEL)
     Path hootDir = createTempDir("flux-hoot-scale-test");
     try (Writer w = new Writer(hootDir.resolve("drive_scale.wpilog"), "Phoenix6")) {
@@ -1305,7 +1360,8 @@ public final class FluxProcessorTest {
       int[] eStator = new int[4];
       for (int m = 0; m < 4; m++) {
         eVel[m] = w.startEntry("Phoenix6/TalonFX-" + ids[m] + "/Velocity", "double", "", 0L);
-        eStator[m] = w.startEntry("Phoenix6/TalonFX-" + ids[m] + "/StatorCurrent", "double", "", 0L);
+        eStator[m] =
+            w.startEntry("Phoenix6/TalonFX-" + ids[m] + "/StatorCurrent", "double", "", 0L);
       }
       for (int i = 1; i <= 25; i++) {
         long ts = i * 200_000L;
@@ -1318,10 +1374,8 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport rep2027 =
-        RunAnalyzer.analyzeRunDirectory(hootDir, RobotProfile.COMP_2027, false);
-    RunAnalysisReport repLegacy =
-        RunAnalyzer.analyzeRunDirectory(hootDir, RobotProfile.FUEL, false);
+    RunAnalysisReport rep2027 = analyzeRun(hootDir, RobotProfile.COMP_2027, false);
+    RunAnalysisReport repLegacy = analyzeRun(hootDir, RobotProfile.FUEL, false);
     double expectedWheelMps = 10.0 * 2.0 * Math.PI * 0.0508;
     double expectedRotorMps = (10.0 / RobotProfile.FUEL.driveGearRatio()) * 2.0 * Math.PI * 0.0508;
     assertTrue(
@@ -1351,8 +1405,7 @@ public final class FluxProcessorTest {
         w.appendDouble(eStator, ts, 35.0);
       }
     }
-    RunAnalysisReport noVoltReport =
-        RunAnalyzer.analyzeRunDirectory(noVoltDir, RobotProfile.COMP_2027, false);
+    RunAnalysisReport noVoltReport = analyzeRun(noVoltDir, RobotProfile.COMP_2027, false);
     assertTrue(
         Double.isNaN(noVoltReport.battery().minVoltage())
             && Double.isNaN(noVoltReport.battery().restingVoltage())
@@ -1367,7 +1420,8 @@ public final class FluxProcessorTest {
       int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
       int[] eStator = new int[4];
       for (int m = 0; m < 4; m++) {
-        eStator[m] = w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
       }
       for (int i = 0; i <= 100; i++) {
         double tSec = i * 0.2;
@@ -1385,16 +1439,17 @@ public final class FluxProcessorTest {
         }
       }
     }
-    RunAnalysisReport multiReport =
-        RunAnalyzer.analyzeRunDirectory(multiEnableDir, RobotProfile.COMP_2027, false);
+    RunAnalysisReport multiReport = analyzeRun(multiEnableDir, RobotProfile.COMP_2027, false);
     assertTrue(
         multiReport.battery().enableDropouts() == 0 && "PASS".equals(multiReport.overallVerdict()),
-        "Healthy multi-enable practice session at 12.2V and 58A must have 0 dropouts and PASS, got dropouts="
+        "Healthy multi-enable practice session at 12.2V and 58A must have 0 dropouts and PASS, got"
+            + " dropouts="
             + multiReport.battery().enableDropouts()
             + " verdict="
             + multiReport.overallVerdict());
 
-    // BatteryAnalyzer strict regression gates: reject positive slope, low spread, low R^2, stator-only
+    // BatteryAnalyzer strict regression gates: reject positive slope, low spread, low R^2,
+    // stator-only
     List<RunAnalysisReport.TimelinePoint> posSlope = new ArrayList<>();
     List<RunAnalysisReport.TimelinePoint> lowSpread = new ArrayList<>();
     List<RunAnalysisReport.TimelinePoint> noisyLowR2 = new ArrayList<>();
@@ -1403,14 +1458,25 @@ public final class FluxProcessorTest {
       double t = i * 0.2;
       double cur = 20.0 + i * 5.0;
       posSlope.add(
-          new RunAnalysisReport.TimelinePoint(t, true, "Teleop", 11.5 + cur * 0.010, 80.0, cur, 1.0, 0.0, 0.0));
+          new RunAnalysisReport.TimelinePoint(
+              t, true, "Teleop", 11.5 + cur * 0.010, 80.0, cur, 1.0, 0.0, 0.0));
       lowSpread.add(
-          new RunAnalysisReport.TimelinePoint(t, true, "Teleop", 12.4 - (20.0 + i * 0.4) * 0.02, 80.0, 20.0 + i * 0.4, 1.0, 0.0, 0.0));
+          new RunAnalysisReport.TimelinePoint(
+              t,
+              true,
+              "Teleop",
+              12.4 - (20.0 + i * 0.4) * 0.02,
+              80.0,
+              20.0 + i * 0.4,
+              1.0,
+              0.0,
+              0.0));
       double noiseV = (i % 2 == 0) ? 12.1 : 11.4;
       noisyLowR2.add(
           new RunAnalysisReport.TimelinePoint(t, true, "Teleop", noiseV, 80.0, cur, 1.0, 0.0, 0.0));
       statorOnly.add(
-          new RunAnalysisReport.TimelinePoint(t, true, "Teleop", 12.6 - cur * 0.015, cur * 2.5, 0.0, 1.0, 0.0, 0.0));
+          new RunAnalysisReport.TimelinePoint(
+              t, true, "Teleop", 12.6 - cur * 0.015, cur * 2.5, 0.0, 1.0, 0.0, 0.0));
     }
     assertTrue(
         Double.isNaN(BatteryAnalyzer.analyze("PosBatt", posSlope, 0).estimatedRintMilliOhms())
@@ -1423,7 +1489,8 @@ public final class FluxProcessorTest {
         Double.isNaN(BatteryAnalyzer.analyze("NoisyBatt", noisyLowR2, 0).estimatedRintMilliOhms()),
         "Poor R^2 (< 0.35) must return NaN / NO DATA");
     assertTrue(
-        Double.isNaN(BatteryAnalyzer.analyze("StatorOnlyBatt", statorOnly, 0).estimatedRintMilliOhms()),
+        Double.isNaN(
+            BatteryAnalyzer.analyze("StatorOnlyBatt", statorOnly, 0).estimatedRintMilliOhms()),
         "Zero supply current must not fabricate supply from stator current");
   }
 
@@ -1508,8 +1575,7 @@ public final class FluxProcessorTest {
       }
     }
 
-    RunAnalysisReport report =
-        RunAnalyzer.analyzeRunDirectory(runDir, RobotProfile.COMP_2027, false);
+    RunAnalysisReport report = analyzeRun(runDir, RobotProfile.COMP_2027, false);
     DigitalTwinCalibrator.SimCalibrationSummary summary =
         DigitalTwinCalibrator.calibrateAndWrite(
             List.of(report), List.of(runDir), cfgDir, runDir, "COMP_2027");
@@ -1529,14 +1595,14 @@ public final class FluxProcessorTest {
         Math.abs(armFit.kG() - 0.42) < 0.03
             && Math.abs(armFit.kV() - 0.14) < 0.02
             && armFit.rSquared() >= 0.90,
-        "Expected ARM_COSINE fit with pos/gearRatio scaling to recover kG~0.42, kV~0.14, R^2>=0.90, got "
+        "Expected ARM_COSINE fit with pos/gearRatio scaling to recover kG~0.42, kV~0.14, R^2>=0.90,"
+            + " got "
             + armFit);
 
     boolean elevatorAccepted =
         summary.calibratedMechanisms().stream().anyMatch(f -> "Elevator".equals(f.mechanism()));
     assertTrue(
-        !elevatorAccepted,
-        "Noisy low-R^2 Elevator fit must be rejected by R^2 >= 0.50 gate");
+        !elevatorAccepted, "Noisy low-R^2 Elevator fit must be rejected by R^2 >= 0.50 gate");
 
     String afterMechanismsCsv = Files.readString(mechCsv, StandardCharsets.UTF_8);
     assertTrue(
@@ -1548,7 +1614,8 @@ public final class FluxProcessorTest {
         calJson.contains("\"wheelRadiusSource\": \"GYRO_SPIN_IN_PLACE\"")
             && calJson.contains("\"mechanismsCsvModified\": false")
             && !calJson.contains(": NaN"),
-        "Expected valid sim-calibration.json with GYRO_SPIN_IN_PLACE and mechanismsCsvModified=false");
+        "Expected valid sim-calibration.json with GYRO_SPIN_IN_PLACE and"
+            + " mechanismsCsvModified=false");
   }
 
   public static void testHtmlReportOfflineSafeAndXssClean() throws Exception {
@@ -1563,7 +1630,18 @@ public final class FluxProcessorTest {
 
     RunAnalysisReport.BatteryMetrics batt =
         new RunAnalysisReport.BatteryMetrics(
-            "Batt-<script>alert(0)</script>", Double.NaN, Double.NaN, 0.0, Double.NaN, 0.0, 0.0, 0.0, 0.0, 0.0, 0, "NO DATA");
+            "Batt-<script>alert(0)</script>",
+            Double.NaN,
+            Double.NaN,
+            0.0,
+            Double.NaN,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            "NO DATA");
     RunAnalysisReport.ShotEvent xssShot =
         new RunAnalysisReport.ShotEvent(
             1, 4.0, 0.5, 42.0, 41.5, 0.5, 5.0, 15.0, Double.NaN, "javascript:alert(1)", "NOMINAL");
@@ -1577,30 +1655,23 @@ public final class FluxProcessorTest {
             "Diagnosis",
             "data:text/html,<script>alert(9)</script>",
             "WARN");
-    RunAnalysisReport.Sim3DFrame xssFrame =
-        new RunAnalysisReport.Sim3DFrame(
-            1.0,
-            3.0,
-            4.0,
-            0.2,
-            Double.NaN,
-            45.0,
-            40.0,
-            3.0,
-            0.2,
-            0.1,
-            1,
-            0,
-            2,
-            "<svg onload=alert(3)></script>",
-            new double[] {4.0, 4.0, 0.2});
-    RunAnalysisReport.FuelSimMetrics fuelSim =
-        new RunAnalysisReport.FuelSimMetrics(
-            1, 1, 0, 100.0, 2, 1, 0, null, List.of(), List.of(xssFrame));
+    AudioRecordingRef xssAudio =
+        new AudioRecordingRef(
+            "mentor-audio-<svg onload=alert(3)>.wav",
+            "mentor-audio.wav",
+            0L,
+            0L,
+            15.0,
+            16000,
+            480000L,
+            true,
+            true);
     RunAnalysisReport report =
         new RunAnalysisReport(
             "run_<script>alert(4)</script>",
             "COMP_2027",
+            "CLI:--config-dir (<script>alert(7)</script>)",
+            List.of("Warn <img src=x onerror=alert(8)>"),
             "Practice / Pit Session",
             "Blue 1",
             false,
@@ -1620,14 +1691,17 @@ public final class FluxProcessorTest {
             List.of(),
             List.of(xssShot),
             List.of(xssVoice),
+            xssAudio,
             List.of(
-                new RunAnalysisReport.TimelinePoint(0.0, true, "Teleop", Double.NaN, 10.0, 0.0, 1.0, 0.0, 0.0),
-                new RunAnalysisReport.TimelinePoint(1.0, true, "Teleop", Double.NaN, 20.0, 0.0, 2.0, 0.0, 0.0)),
+                new RunAnalysisReport.TimelinePoint(
+                    0.0, true, "Teleop", Double.NaN, 10.0, 0.0, 1.0, 0.0, 0.0),
+                new RunAnalysisReport.TimelinePoint(
+                    1.0, true, "Teleop", Double.NaN, 20.0, 0.0, 2.0, 0.0, 0.0)),
             null,
             null,
             List.of(),
             List.of(),
-            fuelSim,
+            null,
             null);
 
     Path htmlPath = outDir.resolve("report.html");
@@ -1653,10 +1727,11 @@ public final class FluxProcessorTest {
             && !html.contains("<script>alert")
             && !html.contains("<img src=x")
             && !html.contains("<svg onload=alert"),
-        "Generated report.html must block javascript:/data: links and escape all dynamic HTML/JS XSS payloads");
+        "Generated report.html must block javascript:/data: links and escape all dynamic HTML/JS"
+            + " XSS payloads");
     assertTrue(
-        html.contains("sim3dCanvas") && html.contains("sim3dFrames"),
-        "Offline Canvas replay viewer must remain embedded in report.html");
+        html.contains("timelineCanvas") && html.contains("mentor-audio.wav"),
+        "Offline timeline canvas and mentor-audio.wav player must render safely in report.html");
   }
 
   public static void testNoTelemetryRunIsNoDataAndNeverReadyToPromote() throws Exception {
@@ -1680,7 +1755,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport emptyDriveRep =
-        RunAnalyzer.analyzeRunDirectory(
+        analyzeRun(
             emptyDriveDir, emptyDriveDir, emptyDriveDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         "NO DATA".equals(emptyDriveRep.overallVerdict()),
@@ -1705,7 +1780,7 @@ public final class FluxProcessorTest {
       w.appendBoolean(eEnable, 1_100_000L, false);
     }
     RunAnalysisReport enabledOnlyRep =
-        RunAnalyzer.analyzeRunDirectory(
+        analyzeRun(
             enabledOnlyDir, enabledOnlyDir, enabledOnlyDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         "NO DATA".equals(enabledOnlyRep.overallVerdict()),
@@ -1737,7 +1812,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport disabledOnlyRep =
-        RunAnalyzer.analyzeRunDirectory(
+        analyzeRun(
             disabledOnlyDir,
             disabledOnlyDir,
             disabledOnlyDir,
@@ -1773,8 +1848,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport noVoltRep =
-        RunAnalyzer.analyzeRunDirectory(
-            noVoltDir, noVoltDir, noVoltDir, cfgDir, RobotProfile.COMP_2027, false);
+        analyzeRun(noVoltDir, noVoltDir, noVoltDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         "NO DATA".equals(noVoltRep.overallVerdict()),
         "NaN-voltage log must report NO DATA, got " + noVoltRep.overallVerdict());
@@ -1809,13 +1883,8 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport hydratedEmptyRep =
-        RunAnalyzer.analyzeRunDirectory(
-            snapshotEmptyDir,
-            snapshotEmptyDir,
-            snapshotEmptyDir,
-            cfgDir,
-            RobotProfile.AUTO,
-            false);
+        analyzeRun(
+            snapshotEmptyDir, snapshotEmptyDir, snapshotEmptyDir, cfgDir, RobotProfile.AUTO, false);
     assertTrue(
         hydratedEmptyRep.swerveCorners().isEmpty(),
         "Zero-sample log with EffectiveSnapshot must emit 0 swerve corners, got "
@@ -1841,7 +1910,8 @@ public final class FluxProcessorTest {
 
     // Case (a): 2 warmup spikes (29.8ms, 24.2ms within 1.7s of enable) + 2.7ms steady state
     Path warmupDir = createTempDir("flux-pt21-warmup-only");
-    Files.writeString(warmupDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
+    Files.writeString(
+        warmupDir.resolve("tuned-snapshot.txt"), cleanSnapshot, StandardCharsets.UTF_8);
     try (Writer w = new Writer(warmupDir.resolve("roborio_warmup.wpilog"), "AdvantageKit")) {
       int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
       int eVolt = w.startEntry("/SystemStats/BatteryVoltage", "double", "", 0L);
@@ -1867,8 +1937,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport warmupReport =
-        RunAnalyzer.analyzeRunDirectory(
-            warmupDir, warmupDir, warmupDir, cfgDir, RobotProfile.COMP_2027, false);
+        analyzeRun(warmupDir, warmupDir, warmupDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         warmupReport.systemHealth() != null
             && warmupReport.systemHealth().watchDecisions().stream()
@@ -1887,7 +1956,8 @@ public final class FluxProcessorTest {
     assertTrue(
         warmupReport.candidateTuning() != null
             && !"DO_NOT_PROMOTE".equals(warmupReport.candidateTuning().verdict()),
-        "Warmup-only spikes must not trigger DO_NOT_PROMOTE, got " + warmupReport.candidateTuning());
+        "Warmup-only spikes must not trigger DO_NOT_PROMOTE, got "
+            + warmupReport.candidateTuning());
 
     // Case (b): >= 3 samples > 16ms after 2.0s post-enable DOES trigger CRITICAL + DO_NOT_PROMOTE.
     Path sustainedDir = createTempDir("flux-pt21-sustained-critical");
@@ -1919,8 +1989,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport sustainedReport =
-        RunAnalyzer.analyzeRunDirectory(
-            sustainedDir, sustainedDir, sustainedDir, cfgDir, RobotProfile.COMP_2027, false);
+        analyzeRun(sustainedDir, sustainedDir, sustainedDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         sustainedReport.systemHealth() != null
             && sustainedReport.systemHealth().watchDecisions().stream()
@@ -1967,7 +2036,7 @@ public final class FluxProcessorTest {
       }
     }
     RunAnalysisReport singleStallReport =
-        RunAnalyzer.analyzeRunDirectory(
+        analyzeRun(
             singleStallDir, singleStallDir, singleStallDir, cfgDir, RobotProfile.COMP_2027, false);
     assertTrue(
         singleStallReport.systemHealth() != null
@@ -1989,8 +2058,7 @@ public final class FluxProcessorTest {
     Files.write(mixedRun.resolve("zero_byte.wpilog"), new byte[0]);
     writeMinimalValidDrivetrainLog(mixedRun.resolve("valid_drive.wpilog"), false);
 
-    RunAnalysisReport mixedAnalysis =
-        RunAnalyzer.analyzeRunDirectory(mixedRun, RobotProfile.CHASSIS_3, false);
+    RunAnalysisReport mixedAnalysis = analyzeRun(mixedRun, RobotProfile.CHASSIS_3, false);
     assertTrue(
         "WARN".equals(mixedAnalysis.overallVerdict()),
         "Mixed run with skipped corrupt .wpilog must raise verdict from PASS to WARN, got "
@@ -2007,7 +2075,8 @@ public final class FluxProcessorTest {
             new String[] {mixedRun.toString(), "--out", outMixed.toString(), "--no-merge"});
     assertTrue(mixedCode == 0, "Expected exit code 0 when valid .wpilog exists beside 0-byte file");
     Path mixedReportHtml = outMixed.resolve(mixedRun.getFileName()).resolve("report.html");
-    assertTrue(Files.isRegularFile(mixedReportHtml), "Expected report.html generated for mixed run");
+    assertTrue(
+        Files.isRegularFile(mixedReportHtml), "Expected report.html generated for mixed run");
     String mixedHtml = Files.readString(mixedReportHtml, StandardCharsets.UTF_8);
     assertTrue(
         mixedHtml.contains("Skipped unreadable .wpilog: zero_byte.wpilog")
@@ -2060,8 +2129,7 @@ public final class FluxProcessorTest {
         w.appendDouble(eVolt, ts, 12.4);
       }
     }
-    RunAnalysisReport noDataReport =
-        RunAnalyzer.analyzeRunDirectory(emptyDiagRun, RobotProfile.CHASSIS_3, false);
+    RunAnalysisReport noDataReport = analyzeRun(emptyDiagRun, RobotProfile.CHASSIS_3, false);
     DrivetrainDiagnostics noDataDd = noDataReport.drivetrainDiagnostics();
     assertTrue(
         noDataDd != null
@@ -2083,8 +2151,7 @@ public final class FluxProcessorTest {
     // Part (b): Slip tracking, SysId, WheelRadius, and CAN >= 60% WARN
     Path richRun = createTempDir("flux-diag-rich");
     writeMinimalValidDrivetrainLog(richRun.resolve("chassis3_bringup.wpilog"), true);
-    RunAnalysisReport richReport =
-        RunAnalyzer.analyzeRunDirectory(richRun, RobotProfile.CHASSIS_3, false);
+    RunAnalysisReport richReport = analyzeRun(richRun, RobotProfile.CHASSIS_3, false);
     DrivetrainDiagnostics dd = richReport.drivetrainDiagnostics();
     assertTrue(dd != null && dd.slipDataPresent(), "Expected slip tracking data present");
     assertTrue(
@@ -2095,15 +2162,9 @@ public final class FluxProcessorTest {
             && dd.highSlipEventCount() > 0,
         "Expected wheel-slip RMS/peak/high-slip detected, got " + dd);
     CornerSlipMetrics frSlip =
-        dd.corners().stream()
-            .filter(c -> "FR".equals(c.corner()))
-            .findFirst()
-            .orElseThrow();
+        dd.corners().stream().filter(c -> "FR".equals(c.corner())).findFirst().orElseThrow();
     CornerSlipMetrics flSlip =
-        dd.corners().stream()
-            .filter(c -> "FL".equals(c.corner()))
-            .findFirst()
-            .orElseThrow();
+        dd.corners().stream().filter(c -> "FL".equals(c.corner())).findFirst().orElseThrow();
     assertTrue(
         frSlip.highSlipEventCount() > 0 && flSlip.highSlipEventCount() == 0,
         "Only high-error + >=35A FR corner should increment highSlipEventCount: fl="
@@ -2140,7 +2201,8 @@ public final class FluxProcessorTest {
             && richHtml.contains("Translation")
             && richHtml.contains("64.5%")
             && !richHtml.contains("https://fonts.googleapis.com"),
-        "Expected offline HTML report to render drivetrain slip, wheel radius, SysId, and CAN metrics");
+        "Expected offline HTML report to render drivetrain slip, wheel radius, SysId, and CAN"
+            + " metrics");
 
     // Part (c): Isolated CAN utilization 64.5% with TxFull=0 and BusOff=0 must flag WARN.
     Path canOnlyRun = createTempDir("flux-diag-can-warn");
@@ -2169,8 +2231,7 @@ public final class FluxProcessorTest {
         w.appendInt64(eTxFull, ts, 0L);
       }
     }
-    RunAnalysisReport canOnlyReport =
-        RunAnalyzer.analyzeRunDirectory(canOnlyRun, RobotProfile.CHASSIS_3, false);
+    RunAnalysisReport canOnlyReport = analyzeRun(canOnlyRun, RobotProfile.CHASSIS_3, false);
     assertTrue(
         canOnlyReport.drivetrainDiagnostics() != null
             && canOnlyReport.drivetrainDiagnostics().canDataPresent()
@@ -2185,7 +2246,7 @@ public final class FluxProcessorTest {
             + canOnlyReport.overallVerdict());
   }
 
-  private static void writeMinimalValidDrivetrainLog(Path logPath, boolean includeRichDiagnostics)
+  static void writeMinimalValidDrivetrainLog(Path logPath, boolean includeRichDiagnostics)
       throws IOException {
     try (Writer w = new Writer(logPath, "AdvantageKit")) {
       w.registerStandardGeometrySchemas(0L);
@@ -2212,7 +2273,8 @@ public final class FluxProcessorTest {
               : -1;
       int eRadius =
           includeRichDiagnostics
-              ? w.startEntry("/RealOutputs/Drive/WheelRadiusCharacterizationMeters", "double", "", 0L)
+              ? w.startEntry(
+                  "/RealOutputs/Drive/WheelRadiusCharacterizationMeters", "double", "", 0L)
               : -1;
       int eGyroDelta =
           includeRichDiagnostics
@@ -2271,7 +2333,7 @@ public final class FluxProcessorTest {
     }
   }
 
-  private static Path createSampleFluxFigDirectoryWithSwerveModules() throws Exception {
+  static Path createSampleFluxFigDirectoryWithSwerveModules() throws Exception {
     Path dir = createSampleFluxFigDirectory();
     String baseParams = Files.readString(dir.resolve("parameters.csv"), StandardCharsets.UTF_8);
     Files.writeString(

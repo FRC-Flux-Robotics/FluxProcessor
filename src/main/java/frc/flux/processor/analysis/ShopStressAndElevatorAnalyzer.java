@@ -1,7 +1,6 @@
 package frc.flux.processor.analysis;
 
 import frc.flux.processor.model.RobotProfile;
-import frc.flux.processor.model.RunAnalysisReport.CameraSnapshotRef;
 import frc.flux.processor.model.RunAnalysisReport.CornerMetrics;
 import frc.flux.processor.model.RunAnalysisReport.ElevatorCycleEvent;
 import frc.flux.processor.model.RunAnalysisReport.ShopStressGateMetrics;
@@ -10,36 +9,23 @@ import frc.lib.fluxfig.FluxWpiLogCodec.BooleanSample;
 import frc.lib.fluxfig.FluxWpiLogCodec.DoubleSample;
 import frc.lib.fluxfig.FluxWpiLogCodec.ParsedLog;
 import frc.lib.fluxfig.FluxWpiLogCodec.StringSample;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
- * Evaluates 2027 {@code ShopStressSuiteCmd} &amp; {@code VirtualGeofence} 5m x 3m arena pass gates,
- * 2027 Elevator + Arm ({@code L1..L4}) scoring cycles &amp; keep-out interlocks, and event-triggered
- * camera snapshots ({@code cam-snapshots/*.jpg}).
+ * Pure I/O-free evaluator for 2027 {@code ShopStressSuiteCmd} &amp; {@code VirtualGeofence} 5m x 3m
+ * arena pass gates and 2027 Elevator + Arm ({@code L1..L4}, {@code SCORING_LOW}, {@code
+ * SCORING_HIGH}) scoring cycles &amp; keep-out interlocks.
  */
 public final class ShopStressAndElevatorAnalyzer {
-
-  private static final Pattern SNAPSHOT_TIME_PATTERN =
-      Pattern.compile("(?i)(?:t|ts|time)[_-]?([0-9]+(?:\\.[0-9]+)?)s?");
 
   private ShopStressAndElevatorAnalyzer() {}
 
   public static ShopStressGateMetrics analyzeShopStressGate(
-      List<ParsedLog> allLogs,
-      List<CornerMetrics> swerveCorners,
-      long minTsUs,
-      long maxTsUs) {
+      List<ParsedLog> allLogs, List<CornerMetrics> swerveCorners, long minTsUs, long maxTsUs) {
     List<DoubleSample> breachSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -50,16 +36,20 @@ public final class ShopStressAndElevatorAnalyzer {
                 "ShopStress/GeofenceBreachCount",
                 "/ShopStress/GeofenceBreachCount"));
     List<BooleanSample> breachBoolSeries =
-        RunAnalyzer.findBooleanSeries(
+        LogSeries.findBooleanSeries(
             allLogs,
             null,
             List.of(
                 "VirtualGeofence/Breached",
                 "/VirtualGeofence/Breached",
                 "/AdvantageKit/RealOutputs/VirtualGeofence/Breached",
-                "/RealOutputs/VirtualGeofence/Breached"));
+                "/RealOutputs/VirtualGeofence/Breached",
+                "VirtualGeofence/WallBreached",
+                "/VirtualGeofence/WallBreached",
+                "/AdvantageKit/RealOutputs/VirtualGeofence/WallBreached",
+                "/RealOutputs/VirtualGeofence/WallBreached"));
     List<DoubleSample> driftCmSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -68,7 +58,7 @@ public final class ShopStressAndElevatorAnalyzer {
                 "/AdvantageKit/RealOutputs/ShopStress/Figure8LoopClosureDriftCm",
                 "/RealOutputs/ShopStress/Figure8LoopClosureDriftCm"));
     List<DoubleSample> driftMetersSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -77,7 +67,7 @@ public final class ShopStressAndElevatorAnalyzer {
                 "/AdvantageKit/RealOutputs/ShopStress/Figure8LoopClosureDriftMeters",
                 "/RealOutputs/ShopStress/Figure8LoopClosureDriftMeters"));
     List<DoubleSample> handoffCmSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -88,7 +78,7 @@ public final class ShopStressAndElevatorAnalyzer {
                 "Vision/MaxCameraHandoffStepCm",
                 "/Vision/MaxCameraHandoffStepCm"));
     List<DoubleSample> handoffMetersSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -98,7 +88,7 @@ public final class ShopStressAndElevatorAnalyzer {
                 "/Vision/MaxCameraHandoffStepMeters",
                 "/AdvantageKit/RealOutputs/Vision/MaxCameraHandoffStepMeters"));
     List<DoubleSample> boxSpreadSeries =
-        RunAnalyzer.findDoubleSeries(
+        LogSeries.findDoubleSeries(
             allLogs,
             null,
             List.of(
@@ -107,7 +97,7 @@ public final class ShopStressAndElevatorAnalyzer {
                 "/AdvantageKit/RealOutputs/ShopStress/BoxStepCornerSpreadPct",
                 "/RealOutputs/ShopStress/BoxStepCornerSpreadPct"));
     List<StringSample> phaseSeries =
-        RunAnalyzer.findStringSeries(
+        LogSeries.findStringSeries(
             allLogs,
             null,
             List.of(
@@ -125,45 +115,69 @@ public final class ShopStressAndElevatorAnalyzer {
             || !handoffMetersSeries.isEmpty()
             || !boxSpreadSeries.isEmpty()
             || !phaseSeries.isEmpty();
-
     if (!present) {
       return null;
     }
 
-    int breaches = (int) Math.round(RunAnalyzer.maxAbs(breachSeries, minTsUs, maxTsUs));
-    if (breaches == 0 && !breachBoolSeries.isEmpty()) {
-      for (int i = 0; i < breachBoolSeries.size(); i++) {
-        BooleanSample cur = breachBoolSeries.get(i);
-        boolean prev = i > 0 && breachBoolSeries.get(i - 1).value();
-        if (cur.value() && !prev) {
-          breaches++;
+    double breachCountVal = LogSeries.maxAbsOrNaN(breachSeries, minTsUs, maxTsUs);
+    boolean hasBreachData = Double.isFinite(breachCountVal);
+    int breaches = hasBreachData ? (int) Math.round(breachCountVal) : 0;
+
+    if (!breachBoolSeries.isEmpty()) {
+      int risingEdgesInWindow = 0;
+      boolean prevInWindow = false;
+      boolean anyBoolInWindow = false;
+      for (BooleanSample cur : breachBoolSeries) {
+        if (cur.timestampUs() < minTsUs || cur.timestampUs() > maxTsUs) {
+          continue;
         }
+        anyBoolInWindow = true;
+        if (cur.value() && !prevInWindow) {
+          risingEdgesInWindow++;
+        }
+        prevInWindow = cur.value();
+      }
+      if (anyBoolInWindow) {
+        hasBreachData = true;
+        breaches = Math.max(breaches, risingEdgesInWindow);
       }
     }
 
-    double driftCm =
-        !driftCmSeries.isEmpty()
-            ? RunAnalyzer.maxAbs(driftCmSeries, minTsUs, maxTsUs)
-            : RunAnalyzer.maxAbs(driftMetersSeries, minTsUs, maxTsUs) * 100.0;
-    double handoffCm =
-        !handoffCmSeries.isEmpty()
-            ? RunAnalyzer.maxAbs(handoffCmSeries, minTsUs, maxTsUs)
-            : RunAnalyzer.maxAbs(handoffMetersSeries, minTsUs, maxTsUs) * 100.0;
-
-    double cornerSpreadPct =
-        !boxSpreadSeries.isEmpty() ? RunAnalyzer.maxAbs(boxSpreadSeries, minTsUs, maxTsUs) : 0.0;
-    if (cornerSpreadPct <= 0.0 && swerveCorners != null) {
-      for (CornerMetrics c : swerveCorners) {
-        cornerSpreadPct = Math.max(cornerSpreadPct, Math.abs(c.driveAsymmetryPct()));
+    double driftCm = LogSeries.maxAbsOrNaN(driftCmSeries, minTsUs, maxTsUs);
+    if (!Double.isFinite(driftCm)) {
+      double driftMeters = LogSeries.maxAbsOrNaN(driftMetersSeries, minTsUs, maxTsUs);
+      if (Double.isFinite(driftMeters)) {
+        driftCm = driftMeters * 100.0;
       }
+    }
+
+    double handoffCm = LogSeries.maxAbsOrNaN(handoffCmSeries, minTsUs, maxTsUs);
+    if (!Double.isFinite(handoffCm)) {
+      double handoffMeters = LogSeries.maxAbsOrNaN(handoffMetersSeries, minTsUs, maxTsUs);
+      if (Double.isFinite(handoffMeters)) {
+        handoffCm = handoffMeters * 100.0;
+      }
+    }
+
+    double cornerSpreadPct = LogSeries.maxAbsOrNaN(boxSpreadSeries, minTsUs, maxTsUs);
+    if (!Double.isFinite(cornerSpreadPct) && swerveCorners != null && !swerveCorners.isEmpty()) {
+      double spread = 0.0;
+      for (CornerMetrics c : swerveCorners) {
+        spread = Math.max(spread, Math.abs(c.driveAsymmetryPct()));
+      }
+      cornerSpreadPct = spread;
     }
 
     List<String> checks = new ArrayList<>();
-    String status = "PASS";
+    boolean anyFail = false;
+    boolean anyWarn = false;
+    boolean anyMissing = false;
 
-    // Gate 1: VirtualGeofence Wall Breaches (0 allowed)
-    if (breaches > 0) {
-      status = "FAIL";
+    if (!hasBreachData) {
+      anyMissing = true;
+      checks.add("[NO DATA] VirtualGeofence Wall Breaches: NO DATA (not logged in window).");
+    } else if (breaches > 0) {
+      anyFail = true;
       checks.add(
           String.format(
               Locale.US,
@@ -173,18 +187,18 @@ public final class ShopStressAndElevatorAnalyzer {
       checks.add("[PASS] VirtualGeofence Wall Breaches: 0 breaches inside 5m x 3m boundary.");
     }
 
-    // Gate 2: Beyblade Figure-8 Odometry Loop Closure Drift (<= 4.0 cm PASS, <= 8.0 cm WARN)
-    if (driftCm > 8.0) {
-      status = "FAIL";
+    if (!Double.isFinite(driftCm)) {
+      anyMissing = true;
+      checks.add("[NO DATA] Figure-8 Loop Closure Drift: NO DATA (not logged in window).");
+    } else if (driftCm > 8.0) {
+      anyFail = true;
       checks.add(
           String.format(
               Locale.US,
               "[FAIL] Figure-8 Loop Closure Drift: %.2f cm (gate requires <= 4.0 cm).",
               driftCm));
     } else if (driftCm > 4.0) {
-      if ("PASS".equals(status)) {
-        status = "WARN";
-      }
+      anyWarn = true;
       checks.add(
           String.format(
               Locale.US,
@@ -196,18 +210,19 @@ public final class ShopStressAndElevatorAnalyzer {
               Locale.US, "[PASS] Figure-8 Loop Closure Drift: %.2f cm (<= 4.0 cm).", driftCm));
     }
 
-    // Gate 3: Camera-to-Camera Handoff Step (<= 3.0 cm PASS, <= 6.0 cm WARN)
-    if (handoffCm > 6.0) {
-      status = "FAIL";
+    if (!Double.isFinite(handoffCm)) {
+      anyMissing = true;
+      checks.add("[NO DATA] Camera Handoff Pose Step: NO DATA (not logged in window).");
+    } else if (handoffCm > 6.0) {
+      anyFail = true;
       checks.add(
           String.format(
               Locale.US,
-              "[FAIL] Camera Handoff Pose Step: %.2f cm (gate requires <= 3.0 cm — re-run ZeroPriorBootstrapCmd).",
+              "[FAIL] Camera Handoff Pose Step: %.2f cm (gate requires <= 3.0 cm — re-run camera"
+                  + " calibration).",
               handoffCm));
     } else if (handoffCm > 3.0) {
-      if ("PASS".equals(status)) {
-        status = "WARN";
-      }
+      anyWarn = true;
       checks.add(
           String.format(
               Locale.US,
@@ -219,18 +234,18 @@ public final class ShopStressAndElevatorAnalyzer {
               Locale.US, "[PASS] Camera Handoff Pose Step: %.2f cm (<= 3.0 cm).", handoffCm));
     }
 
-    // Gate 4: 90-Degree Box-Step 4-Corner Symmetry (<= 12% PASS, <= 22% WARN)
-    if (cornerSpreadPct > 22.0) {
-      status = "FAIL";
+    if (!Double.isFinite(cornerSpreadPct)) {
+      anyMissing = true;
+      checks.add("[NO DATA] Box-Step 4-Corner Current Spread: NO DATA (not logged in window).");
+    } else if (cornerSpreadPct > 22.0) {
+      anyFail = true;
       checks.add(
           String.format(
               Locale.US,
               "[FAIL] Box-Step 4-Corner Current Spread: %.1f%% (gate requires <= 12.0%%).",
               cornerSpreadPct));
     } else if (cornerSpreadPct > 12.0) {
-      if ("PASS".equals(status)) {
-        status = "WARN";
-      }
+      anyWarn = true;
       checks.add(
           String.format(
               Locale.US,
@@ -244,8 +259,15 @@ public final class ShopStressAndElevatorAnalyzer {
               cornerSpreadPct));
     }
 
+    String status = anyFail ? "FAIL" : (anyWarn ? "WARN" : (anyMissing ? "NO DATA" : "PASS"));
     return new ShopStressGateMetrics(
-        true, breaches, driftCm, handoffCm, cornerSpreadPct, status, List.copyOf(checks));
+        true,
+        hasBreachData ? breaches : -1,
+        driftCm,
+        handoffCm,
+        cornerSpreadPct,
+        status,
+        List.copyOf(checks));
   }
 
   public static List<ElevatorCycleEvent> detectElevatorCycles(
@@ -269,8 +291,8 @@ public final class ShopStressAndElevatorAnalyzer {
 
     List<DoubleSample> elevPos =
         elevSpec != null
-            ? RunAnalyzer.findDoubleSeriesByTopic(allLogs, mechLog, elevSpec.positionTopic())
-            : RunAnalyzer.findDoubleSeries(
+            ? LogSeries.findDoubleSeriesByTopic(allLogs, mechLog, elevSpec.positionTopic())
+            : LogSeries.findDoubleSeries(
                 allLogs,
                 mechLog,
                 List.of(
@@ -284,8 +306,8 @@ public final class ShopStressAndElevatorAnalyzer {
                     "Elevator/PositionRot"));
     List<DoubleSample> elevStator =
         elevSpec != null
-            ? RunAnalyzer.findDoubleSeriesByTopic(allLogs, mechLog, elevSpec.statorTopic())
-            : RunAnalyzer.findDoubleSeries(
+            ? LogSeries.findDoubleSeriesByTopic(allLogs, mechLog, elevSpec.statorTopic())
+            : LogSeries.findDoubleSeries(
                 allLogs,
                 mechLog,
                 List.of(
@@ -301,8 +323,8 @@ public final class ShopStressAndElevatorAnalyzer {
                     "Elevator/LeaderStatorAmps"));
     List<DoubleSample> armPos =
         armSpec != null
-            ? RunAnalyzer.findDoubleSeriesByTopic(allLogs, mechLog, armSpec.positionTopic())
-            : RunAnalyzer.findDoubleSeries(
+            ? LogSeries.findDoubleSeriesByTopic(allLogs, mechLog, armSpec.positionTopic())
+            : LogSeries.findDoubleSeries(
                 allLogs,
                 mechLog,
                 List.of(
@@ -315,7 +337,7 @@ public final class ShopStressAndElevatorAnalyzer {
                     "/RealOutputs/Mechanisms/Arm/PositionRot",
                     "Arm/PositionRot"));
     List<StringSample> stateSeries =
-        RunAnalyzer.findStringSeries(
+        LogSeries.findStringSeries(
             allLogs,
             mechLog,
             List.of(
@@ -324,9 +346,10 @@ public final class ShopStressAndElevatorAnalyzer {
                 "/AdvantageKit/RealOutputs/Superstructure/State",
                 "/RealOutputs/Superstructure/State",
                 "Superstructure/TargetState",
-                "/Superstructure/TargetState"));
+                "/Superstructure/TargetState",
+                "/AdvantageKit/RealOutputs/Superstructure/TargetState"));
     List<BooleanSample> keepOutSeries =
-        RunAnalyzer.findBooleanSeries(
+        LogSeries.findBooleanSeries(
             allLogs,
             mechLog,
             List.of(
@@ -356,20 +379,24 @@ public final class ShopStressAndElevatorAnalyzer {
       if (tsUs > windowEndUs) {
         break;
       }
-      double eRot = RunAnalyzer.sampleDoubleAt(elevPos, tsUs, 0.0);
-      double aRot = RunAnalyzer.sampleDoubleAt(armPos, tsUs, 0.0);
-      double eAmps = Math.abs(RunAnalyzer.sampleDoubleAt(elevStator, tsUs, 0.0));
-      String state = RunAnalyzer.sampleStringAt(stateSeries, tsUs, "");
-      boolean keepOut = RunAnalyzer.sampleBooleanAt(keepOutSeries, tsUs, false);
+      double eRot = LogSeries.sampleDoubleAt(elevPos, tsUs, 0.0);
+      double aRot = LogSeries.sampleDoubleAt(armPos, tsUs, 0.0);
+      double eAmps = Math.abs(LogSeries.sampleDoubleAt(elevStator, tsUs, 0.0));
+      String state = LogSeries.sampleStringAt(stateSeries, tsUs, "");
+      String stateUpper = state.toUpperCase(Locale.ROOT);
+      boolean keepOut = LogSeries.sampleBooleanAt(keepOutSeries, tsUs, false);
 
       boolean elevated =
           pt.enabled()
               && (eRot >= 4.0
-                  || state.contains("L1")
-                  || state.contains("L2")
-                  || state.contains("L3")
-                  || state.contains("L4")
-                  || state.contains("SCORE"));
+                  || stateUpper.contains("L1")
+                  || stateUpper.contains("L2")
+                  || stateUpper.contains("L3")
+                  || stateUpper.contains("L4")
+                  || stateUpper.contains("SCORING_LOW")
+                  || stateUpper.contains("SCORING_HIGH")
+                  || stateUpper.contains("SCORING")
+                  || stateUpper.contains("SCORE"));
 
       if (elevated) {
         String level = inferLevel(state, eRot);
@@ -381,13 +408,11 @@ public final class ShopStressAndElevatorAnalyzer {
           peakArmRot = aRot;
           peakStator = eAmps;
           minBattV =
-              Double.isFinite(pt.batteryVoltage())
-                  ? pt.batteryVoltage()
-                  : Double.POSITIVE_INFINITY;
+              Double.isFinite(pt.batteryVoltage()) ? pt.batteryVoltage() : Double.POSITIVE_INFINITY;
           keepOutTriggered = keepOut;
         } else {
-          if (eRot > peakElevRot) {
-            peakElevRot = eRot;
+          if (eRot > peakElevRot || isExplicitScoringState(stateUpper)) {
+            peakElevRot = Math.max(peakElevRot, eRot);
             cycleLevel = inferLevel(state, peakElevRot);
           }
           if (Math.abs(aRot) > Math.abs(peakArmRot)) {
@@ -449,6 +474,15 @@ public final class ShopStressAndElevatorAnalyzer {
     return List.copyOf(cycles);
   }
 
+  private static boolean isExplicitScoringState(String stateUpper) {
+    return stateUpper.contains("SCORING_HIGH")
+        || stateUpper.contains("SCORING_LOW")
+        || stateUpper.contains("L1")
+        || stateUpper.contains("L2")
+        || stateUpper.contains("L3")
+        || stateUpper.contains("L4");
+  }
+
   private static String inferLevel(String state, double elevRot) {
     if (state != null) {
       String u = state.toUpperCase(Locale.ROOT);
@@ -464,6 +498,12 @@ public final class ShopStressAndElevatorAnalyzer {
       if (u.contains("L1")) {
         return "L1";
       }
+      if (u.contains("SCORING_HIGH")) {
+        return "SCORING_HIGH";
+      }
+      if (u.contains("SCORING_LOW")) {
+        return "SCORING_LOW";
+      }
     }
     if (elevRot >= 38.0) {
       return "L4";
@@ -475,92 +515,5 @@ public final class ShopStressAndElevatorAnalyzer {
       return "L2";
     }
     return "L1";
-  }
-
-  /**
-   * Scans {@code runDir/cam-snapshots} and {@code runDir/snapshots} for event-triggered {@code .jpg}
-   * / {@code .png} images captured during pre-match calibration, shots, pose jumps, or voice notes.
-   */
-  public static List<CameraSnapshotRef> discoverCameraSnapshots(Path runDir) {
-    if (runDir == null || !Files.isDirectory(runDir)) {
-      return List.of();
-    }
-    List<CameraSnapshotRef> refs = new ArrayList<>();
-    String[] subDirs = {"cam-snapshots", "snapshots"};
-    for (String sub : subDirs) {
-      Path dir = runDir.resolve(sub);
-      if (!Files.isDirectory(dir)) {
-        continue;
-      }
-      try (Stream<Path> s = Files.list(dir)) {
-        for (Path p : s.sorted(Comparator.comparing(x -> x.getFileName().toString())).toList()) {
-          String fn = p.getFileName().toString();
-          String lower = fn.toLowerCase(Locale.ROOT);
-          if (!lower.endsWith(".jpg") && !lower.endsWith(".jpeg") && !lower.endsWith(".png")) {
-            continue;
-          }
-          String cam = inferCameraName(fn);
-          double ts = inferSnapshotTimestamp(fn);
-          String reason = inferTriggerReason(fn);
-          refs.add(new CameraSnapshotRef(fn, cam, ts, reason, sub + "/" + fn));
-        }
-      } catch (IOException ignored) {
-      }
-    }
-    refs.sort(Comparator.comparingDouble(CameraSnapshotRef::timestampSec));
-    return List.copyOf(refs);
-  }
-
-  private static String inferCameraName(String fileName) {
-    String lower = fileName.toLowerCase(Locale.ROOT);
-    for (int i = 0; i <= 3; i++) {
-      if (lower.contains("limelightsc" + i)) {
-        return "limelightsc" + i;
-      }
-      if (lower.contains("usb" + i)) {
-        return "USB-" + i;
-      }
-      if (lower.contains("ov9281-" + (i + 1)) || lower.contains("ov9281_" + (i + 1))) {
-        return "OV9281-" + (i + 1);
-      }
-    }
-    int us = fileName.indexOf('_');
-    return us > 0 ? fileName.substring(0, us) : "Camera-0";
-  }
-
-  private static double inferSnapshotTimestamp(String fileName) {
-    Matcher m = SNAPSHOT_TIME_PATTERN.matcher(fileName);
-    if (m.find()) {
-      try {
-        return Double.parseDouble(m.group(1));
-      } catch (NumberFormatException ignored) {
-      }
-    }
-    Pattern numP = Pattern.compile("([0-9]+\\.[0-9]+)");
-    Matcher nm = numP.matcher(fileName);
-    if (nm.find()) {
-      try {
-        return Double.parseDouble(nm.group(1));
-      } catch (NumberFormatException ignored) {
-      }
-    }
-    return 0.0;
-  }
-
-  private static String inferTriggerReason(String fileName) {
-    String lower = fileName.toLowerCase(Locale.ROOT);
-    if (lower.contains("prematch") || lower.contains("lock") || lower.contains("seed")) {
-      return "PRE_MATCH_LOCK";
-    }
-    if (lower.contains("jump") || lower.contains("handoff") || lower.contains("reject")) {
-      return "POSE_JUMP";
-    }
-    if (lower.contains("shot") || lower.contains("score") || lower.contains("cycle")) {
-      return "SHOT_OR_SCORE";
-    }
-    if (lower.contains("voice") || lower.contains("audio")) {
-      return "VOICE_NOTE";
-    }
-    return "EVENT_BURST";
   }
 }

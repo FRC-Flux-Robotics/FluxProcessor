@@ -30,27 +30,27 @@ public final class SwerveSymmetryAnalyzer {
         continue;
       }
       List<DoubleSample> dStator =
-          RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveStatorTopic());
+          LogSeries.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveStatorTopic());
       List<DoubleSample> dSupply =
-          RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveSupplyTopic());
+          LogSeries.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveSupplyTopic());
       List<DoubleSample> dVel =
-          RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveVelocityTopic());
+          LogSeries.findDoubleSeriesByTopic(allLogs, driveLog, cfg.driveVelocityTopic());
       List<DoubleSample> sStator =
-          RunAnalyzer.findDoubleSeriesByTopic(allLogs, driveLog, cfg.steerStatorTopic());
+          LogSeries.findDoubleSeriesByTopic(allLogs, driveLog, cfg.steerStatorTopic());
 
-      if (!hasInWindowSample(dStator, minTsUs, maxTsUs)
-          && !hasInWindowSample(dSupply, minTsUs, maxTsUs)
-          && !hasInWindowSample(dVel, minTsUs, maxTsUs)
-          && !hasInWindowSample(sStator, minTsUs, maxTsUs)) {
+      if (!LogSeries.hasInWindowSample(dStator, minTsUs, maxTsUs)
+          && !LogSeries.hasInWindowSample(dSupply, minTsUs, maxTsUs)
+          && !LogSeries.hasInWindowSample(dVel, minTsUs, maxTsUs)
+          && !LogSeries.hasInWindowSample(sStator, minTsUs, maxTsUs)) {
         continue;
       }
 
-      double meanDStator = RunAnalyzer.meanAbsActive(dStator, 2.0, minTsUs, maxTsUs);
-      double peakDStator = RunAnalyzer.maxAbs(dStator, minTsUs, maxTsUs);
-      double meanDSupply = RunAnalyzer.meanAbsActive(dSupply, 1.0, minTsUs, maxTsUs);
-      double peakDVel = RunAnalyzer.maxAbs(dVel, minTsUs, maxTsUs);
-      double meanSStator = RunAnalyzer.meanAbsActive(sStator, 1.0, minTsUs, maxTsUs);
-      double peakSStator = RunAnalyzer.maxAbs(sStator, minTsUs, maxTsUs);
+      double meanDStator = LogSeries.meanAbsActive(dStator, 2.0, minTsUs, maxTsUs);
+      double peakDStator = LogSeries.maxAbs(dStator, minTsUs, maxTsUs);
+      double meanDSupply = LogSeries.meanAbsActive(dSupply, 1.0, minTsUs, maxTsUs);
+      double peakDVel = LogSeries.maxAbs(dVel, minTsUs, maxTsUs);
+      double meanSStator = LogSeries.meanAbsActive(sStator, 1.0, minTsUs, maxTsUs);
+      double peakSStator = LogSeries.maxAbs(sStator, minTsUs, maxTsUs);
 
       rawCorners.add(
           new CornerMetrics(
@@ -67,7 +67,6 @@ public final class SwerveSymmetryAnalyzer {
               "PASS"));
     }
 
-    // Compute median of meanDriveStatorAmps across the 4 corners
     List<Double> means =
         rawCorners.stream().map(CornerMetrics::meanDriveStatorAmps).sorted().toList();
     double rawMedian =
@@ -103,20 +102,5 @@ public final class SwerveSymmetryAnalyzer {
               status));
     }
     return result;
-  }
-
-  private static boolean hasInWindowSample(
-      List<DoubleSample> samples, long minTsUs, long maxTsUs) {
-    if (samples == null || samples.isEmpty()) {
-      return false;
-    }
-    for (DoubleSample s : samples) {
-      if (s.timestampUs() >= minTsUs
-          && s.timestampUs() <= maxTsUs
-          && Double.isFinite(s.value())) {
-        return true;
-      }
-    }
-    return false;
   }
 }

@@ -33,8 +33,8 @@ import java.util.Map;
  *   <li>Starting Fuel ball layout in Depots and Neutral Zone ({@link #spawnStartingFuel()})
  *   <li>5-substep ({@code dt = 4 ms}) 3D projectile kinematics with gravity ({@code 9.81 m/s^2})
  *       and quadratic aerodynamic drag
- *   <li>Analytical field boundary reflections ({@code FIELD_LENGTH = 16.541 m}, {@code FIELD_WIDTH =
- *       8.069 m}), 3D Trench colliders, Net damping planes, Octagonal Hub wall rebounds, and top
+ *   <li>Analytical field boundary reflections ({@code FIELD_LENGTH = 16.541 m}, {@code FIELD_WIDTH
+ *       = 8.069 m}), 3D Trench colliders, Net damping planes, Octagonal Hub wall rebounds, and top
  *       Hub scoring funnel detection (Blue Hub {@code (4.63, 4.03)}, Red Hub {@code (11.92, 4.03)})
  *   <li>Robot oriented bounding-box (OBB) bumper collisions, floor intake bounding-box pickup, and
  *       flywheel + hood velocity vector launches ({@code launchFuel})
@@ -276,7 +276,8 @@ public final class FuelSimEngine {
     double dyHub = hubY - robotY;
     double distToHub = Math.hypot(dxHub, dyHub);
 
-    // Hood 0 rot = steeper close-up subwoofer shot (~73 deg), Hood 9 rot = flatter far shot (~51 deg)
+    // Hood 0 rot = steeper close-up subwoofer shot (~73 deg), Hood 9 rot = flatter far shot (~51
+    // deg)
     double clampedHood = Math.max(0.0, Math.min(12.5, hoodRotations));
     double launchPitchDeg = 73.0 - (clampedHood * 2.4);
     double launchPitchRad = Math.toRadians(launchPitchDeg);
@@ -295,9 +296,9 @@ public final class FuelSimEngine {
     // Direction of launch: aim along robot heading (or toward hub if within alignment cone)
     double angleToHub = Math.atan2(dyHub, dxHub);
     double headingDiff =
-        Math.atan2(
-            Math.sin(angleToHub - robotHeadingRad), Math.cos(angleToHub - robotHeadingRad));
-    // Because dead-reckoned .hoot odometry without vision can drift in heading over a 2.5-min match,
+        Math.atan2(Math.sin(angleToHub - robotHeadingRad), Math.cos(angleToHub - robotHeadingRad));
+    // Because dead-reckoned .hoot odometry without vision can drift in heading over a 2.5-min
+    // match,
     // blend robot heading toward the Hub when aligned within 45 deg
     double effectiveYawRad =
         Math.abs(headingDiff) <= Math.toRadians(45.0)
@@ -547,8 +548,7 @@ public final class FuelSimEngine {
     }
   }
 
-  private void checkHubAndNetInteraction(
-      FuelBall b, double hubX, double hubY, boolean isBlueHub) {
+  private void checkHubAndNetInteraction(FuelBall b, double hubX, double hubY, boolean isBlueHub) {
     double dx = b.x - hubX;
     double dy = b.y - hubY;
     double radialDist = Math.hypot(dx, dy);
@@ -566,7 +566,7 @@ public final class FuelSimEngine {
       // Route scored ball out the bottom return chute onto the alliance floor with gentle roll
       double ejectAngle = isBlueHub ? Math.PI : 0.0;
       b.x = hubX + Math.cos(ejectAngle) * (HUB_OUTER_RADIUS_M + 0.18);
-      b.y = hubY + ( (blueHubScore + redHubScore) % 2 == 0 ? 0.25 : -0.25);
+      b.y = hubY + ((blueHubScore + redHubScore) % 2 == 0 ? 0.25 : -0.25);
       b.z = FUEL_RADIUS_M;
       b.vx = Math.cos(ejectAngle) * 1.1;
       b.vy = 0.0;
@@ -1013,8 +1013,10 @@ public final class FuelSimEngine {
           double dyRob = 0.0;
           int nMod = drivePosSeries.size();
           for (int m = 0; m < nMod; m++) {
-            double curDrive = RunAnalyzer.sampleDoubleAt(drivePosSeries.get(m), tsUs, prevDrivePos[m]);
-            double curSteer = RunAnalyzer.sampleDoubleAt(steerPosSeries.get(m), tsUs, prevSteerPos[m]);
+            double curDrive =
+                RunAnalyzer.sampleDoubleAt(drivePosSeries.get(m), tsUs, prevDrivePos[m]);
+            double curSteer =
+                RunAnalyzer.sampleDoubleAt(steerPosSeries.get(m), tsUs, prevSteerPos[m]);
             double dDrive = curDrive - prevDrivePos[m];
             double dSteer = curSteer - prevSteerPos[m];
             int unitMode = drivePosUnits.get(m);
@@ -1059,9 +1061,7 @@ public final class FuelSimEngine {
             double targetY =
                 Math.max(
                     0.75,
-                    Math.min(
-                        FIELD_WIDTH_M - 0.75,
-                        hubY + expectedDist * Math.sin(approachAngle)));
+                    Math.min(FIELD_WIDTH_M - 0.75, hubY + expectedDist * Math.sin(approachAngle)));
             double alpha = timeToShot <= 0.15 ? 0.38 : 0.08;
             x = x + alpha * (targetX - x);
             y = y + alpha * (targetY - y);
@@ -1071,10 +1071,10 @@ public final class FuelSimEngine {
 
       double vxField = (x - prevX) / dtSec;
       double vyField = (y - prevY) / dtSec;
-      boolean intakeActive = Math.abs(RunAnalyzer.sampleDoubleAt(intakeVelSeries, tsUs, 0.0)) > 15.0;
+      boolean intakeActive =
+          Math.abs(RunAnalyzer.sampleDoubleAt(intakeVelSeries, tsUs, 0.0)) > 15.0;
 
-      while (nextShotIdx < shots.size()
-          && relTimeSec >= shots.get(nextShotIdx).timestampSec()) {
+      while (nextShotIdx < shots.size() && relTimeSec >= shots.get(nextShotIdx).timestampSec()) {
         ShotEvent sh = shots.get(nextShotIdx);
         int ballsInBurst = Math.max(1, Math.min(4, (int) Math.round(sh.durationSec() / 0.40)));
         for (int bIdx = 0; bIdx < ballsInBurst; bIdx++) {
@@ -1109,7 +1109,8 @@ public final class FuelSimEngine {
         lastShotBanner =
             String.format(
                 Locale.US,
-                "Ball #%d @ %.1fs (dist=%.2fm, v=%.1fm/s, pitch=%.1f°): %s (minHubDist=%.2fm, apex=%.2fm)",
+                "Ball #%d @ %.1fs (dist=%.2fm, v=%.1fm/s, pitch=%.1f°): %s (minHubDist=%.2fm,"
+                    + " apex=%.2fm)",
                 o.shotNumber(),
                 o.launchTimeSec(),
                 o.targetDistanceM(),
@@ -1242,7 +1243,8 @@ public final class FuelSimEngine {
     for (Map.Entry<String, List<BooleanSample>> e : log.allBooleanSeries().entrySet()) {
       List<BooleanSample> samples = e.getValue();
       if (!samples.isEmpty()) {
-        int id = writer.startEntry(prefix + e.getKey(), "boolean", "", samples.get(0).timestampUs());
+        int id =
+            writer.startEntry(prefix + e.getKey(), "boolean", "", samples.get(0).timestampUs());
         for (BooleanSample s : samples) {
           writer.appendBoolean(id, s.timestampUs(), s.value());
         }

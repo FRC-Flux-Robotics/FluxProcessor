@@ -20,7 +20,8 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * High-speed headless 3D isometric video renderer ({@code replay-3d.mp4}) for {@code FluxProcessor}.
+ * High-speed headless 3D isometric video renderer ({@code replay-3d.mp4}) for {@code
+ * FluxProcessor}.
  *
  * <p>Renders 3D field geometry (2026 <i>REBUILT</i> Octagonal Hubs, Trenches, Alliance Zones, and
  * 2027 Elevator/Arm superstructure), 3D robot odometry pose, airborne &amp; floor game pieces with
@@ -135,7 +136,8 @@ public final class FuelSimVideoRenderer {
       // Keep a short ring of recent airborne ball coordinates for smooth 3D shot trails
       List<double[]> airborneTrail = new ArrayList<>();
 
-      // Adaptive step: render every frame during shot windows, and every 2nd frame during idle cruise
+      // Adaptive step: render every frame during shot windows, and every 2nd frame during idle
+      // cruise
       // so a 150s match produces a crisp ~45-60s highlight/2x broadcast video in ~1 second
       try (OutputStream stdin = proc.getOutputStream()) {
         for (int i = 0; i < frames.size(); i++) {
@@ -333,7 +335,10 @@ public final class FuelSimVideoRenderer {
     boolean hasVolt = Double.isFinite(f.batteryVoltage());
     boolean brownout = hasVolt && f.batteryVoltage() < 6.8;
     g.setFont(new Font("SansSerif", Font.BOLD, 13));
-    g.setColor(brownout ? new Color(239, 68, 68) : (hasVolt ? new Color(34, 197, 94) : new Color(148, 163, 184)));
+    g.setColor(
+        brownout
+            ? new Color(239, 68, 68)
+            : (hasVolt ? new Color(34, 197, 94) : new Color(148, 163, 184)));
     String voltLabel = hasVolt ? String.format(Locale.US, "%5.2f V", f.batteryVoltage()) : "  N/A";
     g.drawString(
         String.format(

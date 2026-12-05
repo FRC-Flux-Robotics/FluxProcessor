@@ -1,45 +1,40 @@
 package frc.flux.processor.analysis;
 
+import frc.flux.processor.model.RobotProfile;
 import frc.flux.processor.model.RunAnalysisReport.SystemHealthMetrics;
 import frc.flux.processor.model.RunAnalysisReport.SystemWatchDecision;
+import frc.lib.fluxfig.FluxFig;
 import frc.lib.fluxfig.FluxSystemSnapshot;
 import frc.lib.fluxfig.FluxWpiLogCodec.DoubleSample;
 import frc.lib.fluxfig.FluxWpiLogCodec.ParsedLog;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
 
 /**
- * Offline evaluator for SystemCore / roboRIO watch metrics combining {@code system-snapshot.txt}
- * (when pulled over SSH by {@code FluxTray.jar} or {@code pull-logs.bat}) with {@code .wpilog}
- * timing ({@code Performance/TotalLoopMs}, {@code Performance/PhoenixSignalsMs}, {@code
- * Performance/CommandSchedulerMs}, {@code Performance/RobotContainerMs}, plus SystemCore {@code
- * Performance/{Drive,Vision,Superstructure}Ms}) and {@code SystemStats} topics via the shared
- * {@link FluxSystemSnapshot} engine in {@code FluxFig}.
+ * Pure I/O-free evaluator for SystemCore / roboRIO watch metrics combining pre-read {@code
+ * system-snapshot.txt} text with {@code .wpilog} timing ({@code Performance/TotalLoopMs}, {@code
+ * Performance/PhoenixSignalsMs}, {@code Performance/CommandSchedulerMs}, {@code
+ * Performance/RobotContainerMs}, plus SystemCore {@code
+ * Performance/{Drive,Vision,Superstructure}Ms}) via {@link FluxSystemSnapshot}.
  */
 public final class SystemHealthWatchAnalyzer {
 
   private static final long STEADY_STATE_WARMUP_US = 2_000_000L;
   private static final int MIN_SUSTAINED_STEADY_SAMPLES = 3;
 
+  /** Match timing boundaries used to separate post-enable warmup from steady-state loop timing. */
+  public record TimingWindow(long t0Us, long windowEndUs, long firstEnableUs) {}
+
   private SystemHealthWatchAnalyzer() {}
 
+  /** Evaluates controller health strictly from pre-read snapshot text and parsed logs. */
   public static SystemHealthMetrics analyze(
-      Path runDir, List<ParsedLog> allLogs, long t0Us, long windowEndUs, long firstEnableUs) {
-    Path snapFile = findSnapshotFile(runDir);
-    String rawText = null;
-    if (snapFile != null) {
-      try {
-        rawText = Files.readString(snapFile, StandardCharsets.UTF_8);
-      } catch (IOException ignored) {
-      }
-    }
+      String rawSnapshotText, List<ParsedLog> allLogs, int metaLoopPeriodMs, TimingWindow window) {
+    long t0Us = window.t0Us();
+    long windowEndUs = window.windowEndUs();
+    long firstEnableUs = window.firstEnableUs();
 
     long steadyStartUs =
         (firstEnableUs > 0L) ? Math.max(t0Us, firstEnableUs + STEADY_STATE_WARMUP_US) : t0Us;
@@ -49,12 +44,15 @@ public final class SystemHealthWatchAnalyzer {
             && hasAnyTimingSampleInWindow(allLogs, steadyStartUs, windowEndUs);
     long steadyEvalStartUs = hasPostWarmupWindow ? steadyStartUs : t0Us;
 
-    List<Double> totalLoopSamples =
-        samplesFromTopicSuffix(allLogs, "Performance/TotalLoopMs", steadyEvalStartUs, windowEndUs);
-    if (totalLoopSamples.isEmpty()) {
-      totalLoopSamples =
-          samplesFromTopicSuffix(allLogs, "LoggedRobot/FullCycleMS", steadyEvalStartUs, windowEndUs);
+    List<DoubleSample> totalLoopRaw =
+        rawSamplesFromTopicSuffix(
+            allLogs, "Performance/TotalLoopMs", steadyEvalStartUs, windowEndUs);
+    if (totalLoopRaw.isEmpty()) {
+      totalLoopRaw =
+          rawSamplesFromTopicSuffix(
+              allLogs, "LoggedRobot/FullCycleMS", steadyEvalStartUs, windowEndUs);
     }
+    List<Double> totalLoopSamples = sortedFiniteNonNegativeValues(totalLoopRaw);
     double wpiLoopMedianMs = percentile(totalLoopSamples, 0.50);
     double wpiLoopP99Ms = percentile(totalLoopSamples, 0.99);
     double wpiTotalLoopMaxMs = maxOf(totalLoopSamples);
@@ -97,7 +95,6 @@ public final class SystemHealthWatchAnalyzer {
             steadyEvalStartUs,
             windowEndUs,
             hasPostWarmupWindow);
-
     double wpiDriveMaxMs =
         steadyTracePeakMs(
             allLogs, "Performance/DriveMs", steadyEvalStartUs, windowEndUs, hasPostWarmupWindow);
@@ -116,7 +113,7 @@ public final class SystemHealthWatchAnalyzer {
             maxFromTopicSuffix(allLogs, "CPUTempCelsius", t0Us, windowEndUs),
             maxFromTopicSuffix(allLogs, "CPUTemp", t0Us, windowEndUs));
 
-    boolean hasSnapshot = rawText != null && !rawText.isBlank();
+    boolean hasSnapshot = rawSnapshotText != null && !rawSnapshotText.isBlank();
     boolean hasWpiTiming =
         Double.isFinite(wpiTotalLoopMaxMs)
             || wpiPhoenixSignalsMaxMs > 0.0
@@ -130,7 +127,7 @@ public final class SystemHealthWatchAnalyzer {
       return null;
     }
 
-    FluxSystemSnapshot parsed = FluxSystemSnapshot.parse(hasSnapshot ? rawText : "");
+    FluxSystemSnapshot parsed = FluxSystemSnapshot.parse(hasSnapshot ? rawSnapshotText : "");
     boolean hasFreeStorageKey =
         hasSnapshot
             && (Double.isFinite(parsed.freeStorageMb())
@@ -143,11 +140,18 @@ public final class SystemHealthWatchAnalyzer {
             ? parsed.controllerType()
             : defaultController + (hasSnapshot ? "" : " (WPILOG-ONLY)");
     boolean isRoboRio = controllerType.toUpperCase(Locale.ROOT).contains("ROBORIO");
-    double defaultPeriod = isRoboRio ? 20.0 : 5.0;
+
     double loopPeriodMs =
-        hasSnapshot && Double.isFinite(parsed.loopPeriodMs())
-            ? parsed.loopPeriodMs()
-            : defaultPeriod;
+        resolveLoopPeriodMs(
+            parsed,
+            hasSnapshot,
+            metaLoopPeriodMs,
+            allLogs,
+            totalLoopRaw,
+            t0Us,
+            windowEndUs,
+            isRoboRio);
+
     double driveTraceMaxMs = finitePositiveMax(wpiDriveMaxMs, parsed.driveTraceMaxMs());
     double visionTraceMaxMs = finitePositiveMax(wpiVisionMaxMs, parsed.visionTraceMaxMs());
     double superTraceMaxMs = finitePositiveMax(wpiSuperMaxMs, parsed.superstructureTraceMaxMs());
@@ -157,23 +161,12 @@ public final class SystemHealthWatchAnalyzer {
         finitePositiveMax(wpiCommandSchedulerMaxMs, parsed.commandSchedulerTraceMaxMs());
     double robotContainerTraceMaxMs =
         finitePositiveMax(wpiRobotContainerMaxMs, parsed.robotContainerTraceMaxMs());
-    double wpiLoopSum =
-        (wpiDriveMaxMs > 0.0 ? wpiDriveMaxMs : 0.0)
-            + (wpiVisionMaxMs > 0.0 ? wpiVisionMaxMs : 0.0)
-            + (wpiSuperMaxMs > 0.0 ? wpiSuperMaxMs : 0.0);
-    double wpiRioTraceSum =
-        (wpiPhoenixSignalsMaxMs > 0.0 ? wpiPhoenixSignalsMaxMs : 0.0)
-            + (wpiCommandSchedulerMaxMs > 0.0 ? wpiCommandSchedulerMaxMs : 0.0)
-            + (wpiRobotContainerMaxMs > 0.0 ? wpiRobotContainerMaxMs : 0.0);
-    double fallbackWpiLoopMax =
-        Double.isFinite(wpiTotalLoopMaxMs)
-            ? wpiTotalLoopMaxMs
-            : (wpiRioTraceSum > 0.0
-                ? wpiRioTraceSum
-                : (wpiLoopSum > 0.0 ? wpiLoopSum : Double.NaN));
+
+    // Never sum independent subsystem maxima into a synthetic TotalLoopMs; rely only on measured
+    // TotalLoopMs / FullCycleMS or snapshot loopMaxMs.
     double loopMedianMs = finitePositiveMax(wpiLoopMedianMs, parsed.loopMedianMs());
     double loopP99Ms = finitePositiveMax(wpiLoopP99Ms, parsed.loopP99Ms());
-    double loopMaxMs = finitePositiveMax(fallbackWpiLoopMax, parsed.loopMaxMs());
+    double loopMaxMs = finitePositiveMax(wpiTotalLoopMaxMs, parsed.loopMaxMs());
     double firstEnablePeakMs = finitePositiveMax(wpiFirstEnablePeakMs, parsed.firstEnablePeakMs());
     double cpuTempC = finitePositiveMax(wpiCpuTempC, parsed.cpuTempC());
     double cpuFreqMHz = hasSnapshot ? parsed.cpuFreqMHz() : Double.NaN;
@@ -311,6 +304,75 @@ public final class SystemHealthWatchAnalyzer {
         Collections.unmodifiableList(decisions));
   }
 
+  /**
+   * Dynamically resolves the active control-loop period (ms) without hardcoding {@code 5.0 ms}:
+   * snapshot &rarr; run metadata &rarr; embedded FluxFig snapshot &rarr; logged period topic &rarr;
+   * standard cadence inference &rarr; controller-appropriate fallback.
+   */
+  private static double resolveLoopPeriodMs(
+      FluxSystemSnapshot parsed,
+      boolean hasSnapshot,
+      int metaLoopPeriodMs,
+      List<ParsedLog> allLogs,
+      List<DoubleSample> totalLoopRaw,
+      long t0Us,
+      long windowEndUs,
+      boolean isRoboRio) {
+    if (hasSnapshot && Double.isFinite(parsed.loopPeriodMs()) && parsed.loopPeriodMs() > 0.0) {
+      return parsed.loopPeriodMs();
+    }
+    if (metaLoopPeriodMs > 0) {
+      return metaLoopPeriodMs;
+    }
+    String effSnap = RobotProfile.extractFluxFigSnapshotFromLogs(allLogs);
+    if (effSnap != null && !effSnap.isBlank()) {
+      try {
+        FluxFig fig = FluxFig.fromEffectiveSnapshot(effSnap);
+        double cfgPeriod = RobotProfile.getDoubleOrDefault(fig, "loopPeriodMs", Double.NaN);
+        if (Double.isFinite(cfgPeriod) && cfgPeriod > 0.0 && cfgPeriod <= 100.0) {
+          return cfgPeriod;
+        }
+      } catch (IllegalArgumentException ignored) {
+      }
+    }
+    double loggedPeriod =
+        Math.max(
+            maxFromTopicSuffix(allLogs, "Performance/LoopPeriodMs", t0Us, windowEndUs),
+            maxFromTopicSuffix(allLogs, "LoggedRobot/PeriodMs", t0Us, windowEndUs));
+    if (Double.isFinite(loggedPeriod) && loggedPeriod >= 1.0 && loggedPeriod <= 100.0) {
+      return loggedPeriod;
+    }
+    double cadenceMs = inferStandardCadenceMs(totalLoopRaw);
+    if (Double.isFinite(cadenceMs)) {
+      return cadenceMs;
+    }
+    return isRoboRio ? 20.0 : 5.0;
+  }
+
+  private static double inferStandardCadenceMs(List<DoubleSample> rawSamples) {
+    if (rawSamples == null || rawSamples.size() < 6) {
+      return Double.NaN;
+    }
+    List<Double> dts = new ArrayList<>(rawSamples.size() - 1);
+    for (int i = 1; i < rawSamples.size(); i++) {
+      long dtUs = rawSamples.get(i).timestampUs() - rawSamples.get(i - 1).timestampUs();
+      if (dtUs > 500L && dtUs < 100_000L) {
+        dts.add(dtUs / 1000.0);
+      }
+    }
+    if (dts.size() < 5) {
+      return Double.NaN;
+    }
+    Collections.sort(dts);
+    double med = dts.get(dts.size() / 2);
+    for (double standard : new double[] {5.0, 10.0, 20.0}) {
+      if (Math.abs(med - standard) <= 1.5) {
+        return standard;
+      }
+    }
+    return Double.NaN;
+  }
+
   private static double finitePositiveMax(double wpiVal, double snapVal) {
     boolean hasWpi = Double.isFinite(wpiVal) && wpiVal > 0.0;
     boolean hasSnap = Double.isFinite(snapVal);
@@ -338,31 +400,9 @@ public final class SystemHealthWatchAnalyzer {
     return "ROBORIO";
   }
 
-  private static Path findSnapshotFile(Path runDir) {
-    if (runDir == null || !Files.isDirectory(runDir)) {
-      return null;
-    }
-    Path exact = runDir.resolve("system-snapshot.txt");
-    if (Files.isRegularFile(exact)) {
-      return exact;
-    }
-    try (Stream<Path> s = Files.walk(runDir, 3)) {
-      return s.filter(Files::isRegularFile)
-          .filter(
-              p -> {
-                String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                return n.startsWith("system-snapshot") && n.endsWith(".txt");
-              })
-          .findFirst()
-          .orElse(null);
-    } catch (IOException e) {
-      return null;
-    }
-  }
-
-  private static List<Double> samplesFromTopicSuffix(
+  private static List<DoubleSample> rawSamplesFromTopicSuffix(
       List<ParsedLog> allLogs, String suffix, long t0Us, long windowEndUs) {
-    List<Double> values = new ArrayList<>();
+    List<DoubleSample> out = new ArrayList<>();
     for (ParsedLog log : allLogs) {
       for (String topic : log.entriesByName().keySet()) {
         if (topic.endsWith(suffix)) {
@@ -371,14 +411,30 @@ public final class SystemHealthWatchAnalyzer {
                 && s.timestampUs() <= windowEndUs
                 && Double.isFinite(s.value())
                 && s.value() >= 0.0) {
-              values.add(s.value());
+              out.add(s);
             }
           }
         }
       }
     }
+    return out;
+  }
+
+  private static List<Double> sortedFiniteNonNegativeValues(List<DoubleSample> raw) {
+    List<Double> values = new ArrayList<>(raw.size());
+    for (DoubleSample s : raw) {
+      if (Double.isFinite(s.value()) && s.value() >= 0.0) {
+        values.add(s.value());
+      }
+    }
     Collections.sort(values);
     return values;
+  }
+
+  private static List<Double> samplesFromTopicSuffix(
+      List<ParsedLog> allLogs, String suffix, long t0Us, long windowEndUs) {
+    return sortedFiniteNonNegativeValues(
+        rawSamplesFromTopicSuffix(allLogs, suffix, t0Us, windowEndUs));
   }
 
   private static double percentile(List<Double> sortedValues, double p) {

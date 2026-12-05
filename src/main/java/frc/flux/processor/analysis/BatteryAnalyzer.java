@@ -39,7 +39,10 @@ public final class BatteryAnalyzer {
     double restingV = Double.NaN;
     for (TimelinePoint pt : timeline) {
       double supply = Double.isFinite(pt.totalSupplyAmps()) ? pt.totalSupplyAmps() : 0.0;
-      if (!pt.enabled() && supply < 5.0 && Double.isFinite(pt.batteryVoltage()) && pt.batteryVoltage() > 11.0) {
+      if (!pt.enabled()
+          && supply < 5.0
+          && Double.isFinite(pt.batteryVoltage())
+          && pt.batteryVoltage() > 11.0) {
         restingV = pt.batteryVoltage();
         break;
       }
@@ -60,7 +63,8 @@ public final class BatteryAnalyzer {
       if (Double.isFinite(pt.totalSupplyAmps()) && pt.totalSupplyAmps() > peakSupply) {
         peakSupply = pt.totalSupplyAmps();
       }
-      if (Double.isFinite(pt.totalDriveStatorAmps()) && pt.totalDriveStatorAmps() > peakDriveStator) {
+      if (Double.isFinite(pt.totalDriveStatorAmps())
+          && pt.totalDriveStatorAmps() > peakDriveStator) {
         peakDriveStator = pt.totalDriveStatorAmps();
       }
       if (Double.isFinite(v) && v > 3.0) {

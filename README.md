@@ -1,114 +1,77 @@
 # FluxProcessor v2027.1.0 — FRC Team 10413 (FLUX Robotics)
 
-Automated post-match and post-practice `.wpilog`/`.hoot`, multi-headset voice (`Driver` / `Operator` / `Coach`), on-robot camera snapshot (`cam-snapshots/*.jpg`), match video (`YouTube` / local `.mp4`), Digital-Twin simulation auto-calibration (`--calibrate-sim`), and JSON-RPC 2.0 Model Context Protocol (`--mcp`) analyzer for **FRC Team 10413 (FLUX Robotics)**.
+Automated post-match and post-practice `.wpilog`/`.hoot`, mentor audio (`mentor-audio.wav` + `audio-sync.json`), on-robot camera snapshot (`cam-snapshots/*.jpg`), match video (`YouTube` / local `.mp4`), Digital-Twin simulation auto-calibration (`--calibrate-sim`), offline 6-DOF camera-extrinsic solver (`--solve-cameras`), and unknown-field AprilTag graph SLAM (`--solve-field-map`) analyzer for **FRC Team 10413 (FLUX Robotics)**.
 
-Built on **Java 17+ compatible bytecode** (`--release 17`, running seamlessly on both WPILib 2026 JDK 17 and WPILib 2027 JDK 25) with bundled **`FluxFig`** (`libs/fluxfig-1.0.0.jar`) and zero external Maven runtime dependencies. Works **out of the box with zero modifications to existing robot code** (`New_Robot/`, `Flux-SystemCore-2027/`, `Flux-RoboRIO-2027/`).
+Built on **Java 17+ compatible bytecode** (`--release 17`, running seamlessly on both WPILib 2026 JDK 17 and WPILib 2027 JDK 25) with bundled **`FluxFig`** (`libs/fluxfig-1.0.0.jar`) and zero external Maven runtime dependencies.
 
 ---
 
 ## Features (v2027.1.0)
 
-1. **`FluxFig` Snapshot Hydration & Zero-Dependency `.wpilog` Multi-Bus Merger (`merged.wpilog`)**
-   - Automatically hydrates `RobotProfile` (`COMP_2027`, `PRACTICE_2027`, `FUEL`, `CORAL`) and all mechanism CAN IDs, current limits, and gravity models directly from `/FluxFig/EffectiveSnapshot` inside `.wpilog` files or from a `FluxFig` CSV directory (`--config-dir <dir>`).
-   - Reads RoboRIO (`_rio.wpilog`), Drivetrain CANivore (`_drive.wpilog`), and Mechanism CANivore (`_mech.wpilog`) logs (and converts raw CTRE Phoenix 6 `.hoot` files via `owlet` when present).
-   - Writes a unified `merged.wpilog` combining `/Rio/*`, `/DriveBus/*`, `/MechBus/*`, `/VoiceNotes/*`, and `/FluxAudit/*` so you open **1 single file** in AdvantageScope.
+1. **`FluxFig` Truthful Profile Resolution & Zero-Dependency `.wpilog` Multi-Bus Merger (`merged.wpilog`)**
+   - `RobotProfileResolver` resolves the active `RobotProfile` (`COMP_2027`, `PRACTICE_2027`, `CHASSIS_3`, `FUEL`, `CORAL`) with explicit provenance (`CLI:--config-dir`, `Log:/FluxFig/EffectiveSnapshot`, `RunDir:configs/`, `RunDir:robot-profile.json`, `Preset`, or `AutoDiscover`), surfacing the source in CLI output and `report.html` and failing closed (exit `1`) if a present config directory fails `FluxFig.validateStrict()` (unless `--robot` is explicitly specified).
+   - Pure I/O-free `RunAnalyzer.analyze(RunInputs, RobotProfile)` separated cleanly from disk/ZIP ingestion (`RunBundleReader`) and report emission (`MergedLogWriter`, `HtmlReportGenerator`) via explicit Ports, Adapters and Contracts.
+   - Reads RoboRIO (`_rio.wpilog`), Drivetrain CANivore (`_drive.wpilog`), and Mechanism CANivore (`_mech.wpilog`) logs (converting raw `.hoot` files via CTRE `owlet` when present) and writes a unified `merged.wpilog` combining `/Rio/*`, `/DriveBus/*`, `/MechBus/*`, `/Odometry/Robot`, `/VoiceNotes/*`, and `/FluxAudit/*`.
 
-2. **Named Battery Internal Resistance ($R_{\text{int}}$) & Brownout Audit (`BatteryAnalyzer`)**
-   - Estimates battery internal resistance ($R_{\text{int}} = -\Delta V / \Delta I$ in $\text{m}\Omega$) under acceleration load, tracks minimum battery voltage across both `Pigeon2/SupplyVoltage` and `TalonFX/SupplyVoltage` ($\pm 100\text{ ms}$ windowed min/max buckets), brownout duration ($< 7.0\text{ V}$ warning, $< 6.8\text{ V}$ critical), and mid-match enable dropouts, and updates `batteries-health.csv`.
+2. **Offline 6-DOF Camera-Extrinsic Solver (`--solve-cameras`)**
+   - Solves exact 6-DOF robot-to-camera mounts `(xMeters, yMeters, zMeters, rollDeg, pitchDeg, yawDeg)` from a 4-heading / 360° spin-in-place `.wpilog` (folder or `.zip`, extracted to an isolated temp directory cleaned up in `finally` so zero files pollute `logs/`).
+   - Identifies physical cameras from stationary hand-cover occlusion drops (`>= 1.0 s`), automatically detects and corrects WPILib NWU pitch/yaw sign inversions (`-Pitch` = up, `+Pitch` = down), writes `cameras.csv` validated with `FluxFig.validateStrict()`, and prints per-camera translation/rotation residuals.
 
-3. **4-Corner Swerve Symmetry, 2027 Elevator Cycles & $5\text{ m} \times 3\text{ m}$ `ShopStressSuiteCmd` Pass Gates**
-   - **`SwerveSymmetryAnalyzer`:** Compares Front-Left (`FL`), Front-Right (`FR`), Back-Left (`BL`), and Back-Right (`BR`) drive and steer motor currents and velocities against the 4-corner median.
-   - **`ShopStressAndElevatorAnalyzer`:**
-     - Evaluates 2027 **Elevator + Arm (`L1..L4`)** scoring cycles and 2D keep-out interlocks alongside 2026 flywheel/feeder shot detection.
-     - Audits the **$5\text{ m} \times 3\text{ m}$ `ShopStressSuiteCmd` & `VirtualGeofence`** pass gates (`0` wall breaches, Figure-8 loop closure drift $\le 4.0\text{ cm}$, camera-to-camera handoff pose step $\le 3.0\text{ cm}$, and 90-Degree Box-Step 4-corner current spread $\le 12.0\%$).
-     - Correlates event-triggered on-robot camera snapshots (`cam-snapshots/*.jpg`) captured on pre-match lock, pose jumps, shots, and voice notes.
+3. **Offline Unknown-Field AprilTag Graph SLAM (`--solve-field-map`)**
+   - Runs deterministic SE(3) pose-graph / Levenberg-Marquardt optimization over logged 6-DOF `Camera -> Tag` observations, 250 Hz swerve/Pigeon2 odometry relative-pose priors, and a gravity `Roll = 0` prior anchored at `--anchor-tag`.
+   - Enforces the physical tape-measure check (`--check-dist <idA:idB=meters>`) with a strict `< 0.03 m` (`< 3 cm`) fail-closed gate, computes custom shop carpet bounds (`fieldLengthMeters`, `fieldWidthMeters`, `shopMinX/MaxX/MinY/MaxY`), writes validated `apriltags.csv`, and renders an offline top-down sanity map (`field-map.svg` and `field-map.html`).
 
-4. **Digital-Twin Simulation Auto-Calibrator (`--calibrate-sim [<fluxfig-csv-dir>]`)**
-   - Extracts measured battery $R_{\text{int}}$ (`mOhm`), effective swerve wheel radius (`wheelRadiusMeters`), steer-to-drive coupling ratio (`swerveCouplingRatio`), and mechanism feedforward constants $(k_S, k_V, k_A, k_G)$ via OLS regression (`DigitalTwinCalibrator`).
-   - Atomically validates (`FluxFig.validateStrict()`) and writes calibrated constants back into `batteries.csv`, `parameters.csv`, and `mechanisms.csv`, plus outputs `sim-calibration.json`.
+4. **Named Battery Internal Resistance ($R_{\text{int}}$), 4-Corner Swerve Symmetry, 2027 Elevator Cycles & `ShopStressSuiteCmd` Gates**
+   - `BatteryAnalyzer`: Estimates $R_{\text{int}}$ (`mOhm`), minimum voltage, brownout duration ($< 7.0\text{ V}$ warn, $< 6.8\text{ V}$ critical), and mid-match enable dropouts, updating `batteries-health.csv`.
+   - `SwerveSymmetryAnalyzer` & `ShopStressAndElevatorAnalyzer`: Audits 4-corner current symmetry, 2027 Elevator + Arm (`L1..L4`, `SCORING_LOW`, `SCORING_HIGH`) cycles, and $5\text{ m} \times 3\text{ m}$ `ShopStressSuiteCmd` gates (`NO DATA` when metrics are absent).
+   - `CandidateTuningAnalyzer`: Consumes `FluxFig.STRUCTURAL_PARAMETER_KEYS` / `STRUCTURAL_MECHANISM_COLUMNS` / `STRUCTURAL_SWERVE_COLUMNS` directly to block structural overrides (`DO_NOT_PROMOTE`).
 
-5. **Multimodal Model Context Protocol (`--mcp`) Server (`FluxMcpServer`)**
-   - Built-in JSON-RPC 2.0 stdio MCP server exposing 8 multimodal tools for coding agents (Claude Code, Gemini, Cursor):
-     - `list_entries`, `find_condition`, `time_correlate`, `compare_runs`, `moi_regression`, `search_voice_notes`, `get_camera_snapshots`, and `get_video_frames`.
+5. **Digital-Twin Simulation Auto-Calibrator (`--calibrate-sim [<fluxfig-csv-dir>]`)**
+   - Extracts measured battery $R_{\text{int}}$, effective swerve wheel radius, steer-to-drive coupling ratio, and $R^2$-gated OLS mechanism feedforward constants $(k_S, k_V, k_A, k_G)$ into `sim-calibration.json` and validated FluxFig CSVs.
 
-6. **Multi-Headset Voice Feedback (6-Second Lookback), Video Jump-Links & 14-Metric SystemCore Watch Audit**
-   - Supports both `run-meta.json` (written by `FluxTray.jar`) and `*.meta.json`, accepting `"batteryName"` or `"namedBattery"` (including names with spaces) and embedded `"voiceNotes": [...]` JSON arrays in addition to `voice-notes.txt`.
-   - Evaluates all **14 Offline SystemCore & Controller Watch Metrics** from `system-snapshot.txt` (without fabricating synthetic SystemCore CPU/eMMC metrics on `.wpilog`-only roboRIO runs).
+6. **Mentor Audio (`mentor-audio.wav` + `audio-sync.json`), Voice Notes & 14-Metric Controller Watch Audit**
+   - Reads `run-meta.json` / `tray-run-meta.json` / `*.meta.json` via `FluxContracts` + `FluxJson`, embeds an offline HTML5 `<audio controls src="mentor-audio.wav">` player + download link in `report.html` when present, and correlates actual recorded voice notes without fabricating synthetic `"AUTO-TELEMETRY"` entries.
+   - Evaluates 14 Offline SystemCore & Controller Watch Metrics recursively from `system-snapshot.txt` using `TotalLoopMs` and dynamically derived loop period.
+
+7. **Parked Unscheduled Tools (`src/parked/java/`)**
+   - `FluxMcpServer`, `FuelSimEngine`, and `FuelSimVideoRenderer` are parked in `src/parked/java/frc/flux/processor/` and excluded from shipped `dist/flux-processor.jar`. Passing `--mcp` prints a parked notice and exits with code `2`.
 
 ---
 
 ## Quick Start
 
-### Execution (`dist/flux-processor.jar`)
-No external install is needed if **WPILib 2026/2027** (`C:\Users\Public\wpilib\202*\jdk`) or **Java 17+** is on the laptop, and a ready-to-run fat-jar [`dist/flux-processor.jar`](dist/flux-processor.jar) (bundling `FluxFig`) is included in the repository:
-1. **Pull & Package Robot Logs via `FluxTray.jar`:** Running `java -jar dist/FluxTray.jar` on the Driver Station laptop automatically downloads `.wpilog`, `.hoot`, `driver-audio.ogg`, `.dslog`/`.dsevents`, and `system-snapshot.txt` and packages both `FLUX-10413-Hub/04_Practice_And_Match_Logs/<runId>/` and `FLUX-10413-Hub/04_Practice_And_Match_Logs/match-logs_<yyyy-MM-dd>_<HHmmss>_<ROBOT>.zip` by default (customizable via `--dir`, `--file`, or `--out`).
-2. **Analyze Any Run Folder or `.zip` Archive Directly:**
-   ```bash
-   ./scripts/build.sh
-   java -jar dist/flux-processor.jar <path/to/match-logs-dir-or-zip> --out ./output
-   ```
-   *(Or to recompile and run all unit tests on Windows: `scripts\build.bat`)*
+### Build, Test & Run (`dist/flux-processor.jar`)
+```bash
+./scripts/build.sh
+java -jar dist/flux-processor.jar <path/to/logs-dir-or-zip> --out ./output
+```
+*(Windows: `scripts\build.bat`)*
+
+Pulling logs via `FluxTray.jar` saves run folders and ZIP archives into the canonical `logs/` directory (`logs/<runId>/` and `logs/match-logs_<yyyy-MM-dd>_<HHmmss>_<ROBOT>.zip`) alongside `mentor-audio.wav`, `audio-sync.json`, `run-meta.json`, and `system-snapshot.txt`.
+
+### Offline Camera-Extrinsic Solver (`--solve-cameras`)
+```bash
+java -jar dist/flux-processor.jar --solve-cameras logs/cam-spin.zip --lens-z 0.52 --tag-dist 2.00 --out ./calibrated
+```
+
+### Offline Unknown-Field AprilTag Graph SLAM (`--solve-field-map`)
+```bash
+java -jar dist/flux-processor.jar --solve-field-map logs/shop-survey.zip --anchor-tag 1 --check-dist 1:4=4.50 --cameras ./calibrated/cameras.csv --out ./field-map
+```
 
 ### 3D Student Autonomous Video & Interactive HTML Renderer (`--render-auto`)
-Consumes `student-auto-frames.json` produced by JUnit simulation tests (`StudentAutoSimExporter` in `Flux-SystemCore-2027` or `Flux-RoboRIO-2027`) and renders `student-auto.mp4` and `student-auto.html` (supporting both `EMPTY_FIELD_2027` and `REBUILT_2026_SHOOTING`):
 ```bash
 java -jar dist/flux-processor.jar --render-auto <path/to/student-auto-frames.json> --out ./output
 ```
 
 ### Digital-Twin Sim Auto-Calibration (`--calibrate-sim`)
 ```bash
-java -jar dist/flux-processor.jar <path/to/run-logs> --calibrate-sim ../Flux-SystemCore-2027/src/main/deploy/configs
-```
-
-### Multimodal MCP Server (`--mcp`)
-```bash
-java -jar dist/flux-processor.jar --mcp <path/to/match-logs>
+java -jar dist/flux-processor.jar <path/to/logs> --calibrate-sim ../Flux-SystemCore-2027/src/main/deploy/configs
 ```
 
 ---
 
-## Custom Robot Profile (`--config-dir`, `--profile`, or `--robot`) for Any FRC Team
-`FluxProcessor` works out of the box with **CTRE Phoenix 6** (`.hoot` / `.wpilog`), **AdvantageKit** (`/Drive/Module0..3/*`, `double[]` `/Drive/DriveCurrentAmps`), **WPILib `DataLogManager` / DogLog / Epilogue**, and **REV URCL** logs.
-- **Zero-Config Auto-Discovery (`--robot AUTO`, default):** Automatically hydrates from `/FluxFig/EffectiveSnapshot` in the `.wpilog`, detects Team 10413 `COMP_2027` / `FUEL` / `CORAL` presets, or scans the `.wpilog` entry table to discover any other FRC team's swerve modules, mechanisms, battery voltage, and enable signals.
-- **`FluxFig` CSV Directory (`--config-dir <path/to/configs>`):** Loads `parameters.csv` and `mechanisms.csv` directly via `FluxFig`.
-- **External JSON Profile (`--profile robot-profile.json` or placed in the log folder):** Any team can define custom CAN IDs, gear ratios, or custom topic paths without recompiling Java:
-```json
-{
-  "robotName": "KRAKEN_BOT",
-  "pigeonId": 1,
-  "wheelRadiusMeters": 0.0508,
-  "driveGearRatio": 5.90,
-  "corners": {
-    "FL": { "driveId": 10, "steerId": 11, "cancoderId": 12 },
-    "FR": { "driveId": 20, "steerId": 21, "cancoderId": 22 },
-    "BL": { "driveId": 30, "steerId": 31, "cancoderId": 32 },
-    "BR": { "driveId": 40, "steerId": 41, "cancoderId": 42 }
-  },
-  "mechanisms": [
-    { "name": "Elevator", "motorId": 50, "role": "Position Lift", "currentLimitAmps": 60.0, "isShooter": false },
-    { "name": "Launcher", "motorId": 51, "role": "Flywheel Leader", "currentLimitAmps": 80.0, "isShooter": true },
-    { "name": "Kicker",   "motorId": 52, "role": "Feeder Roller",   "currentLimitAmps": 40.0, "isShooter": false }
-  ]
-}
-```
-
----
-
-## Optional Run Metadata (`run-meta.json` / `*.meta.json`) — Voice Notes, Video Sync & Named Battery
-
-Drop a `run-meta.json` (written automatically by `FluxTray.jar` during practice or competition) or `*.meta.json` into any run folder to correlate multi-headset voice notes (`Driver`, `Operator`, `Coach`), YouTube/stand video jump links (`[▶ Watch @ m:ss]`), and named battery health (`batteries-health.csv`):
-
-```json
-{
-  "batteryName": "2027-B03 (Comp Pack)",
-  "gitSha": "251dc78",
-  "configSha256": "a84f92c1",
-  "videoUrl": "https://www.youtube.com/watch?v=...",
-  "videoOffsetSec": 14.0,
-  "voiceNotes": [
-    { "role": "Driver",   "timeSec": 26.5,  "text": "Hard acceleration out of source, felt a brief stutter" },
-    { "role": "Operator", "timeSec": 82.0,  "text": "Elevator L4 cycle felt super fast" },
-    { "role": "Driver",   "timeSec": 145.0, "text": "Robot keeps browning out and stuttering in endgame!" }
-  ]
-}
-```
+## Custom Robot Profile (`--config-dir`, `--profile`, or `--robot`)
+- **Zero-Config Auto-Discovery (`--robot AUTO`, default):** Hydrates from `/FluxFig/EffectiveSnapshot`, local `configs/`, `robot-profile.json`, Team 10413 presets, or topic auto-discovery.
+- **`FluxFig` CSV Directory (`--config-dir <path/to/configs>`):** Loads and strictly validates `parameters.csv`, `mechanisms.csv`, `swerve_modules.csv`, `cameras.csv`, and `apriltags.csv`.
+- **External JSON Profile (`--profile robot-profile.json`):** Custom CAN IDs, gear ratios, and topic paths without recompiling Java.
