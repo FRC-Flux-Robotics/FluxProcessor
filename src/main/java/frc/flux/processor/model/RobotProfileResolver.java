@@ -219,6 +219,25 @@ public final class RobotProfileResolver {
       }
     }
 
+    if (allTopics.contains("Phoenix6/Pigeon2-12/Yaw")
+        || allTopics.contains("Phoenix6/Pigeon2-12/SupplyVoltage")) {
+      String customName =
+          explicitRobotSpecified ? requested.robotName() : RobotProfile.CHASSIS_3.robotName();
+      RobotProfile profile =
+          new RobotProfile(
+              customName,
+              RobotProfile.CHASSIS_3.pigeonId(),
+              RobotProfile.CHASSIS_3.wheelRadiusMeters(),
+              RobotProfile.CHASSIS_3.driveGearRatio(),
+              RobotProfile.CHASSIS_3.corners(),
+              RobotProfile.CHASSIS_3.mechanisms());
+      String src =
+          explicitRobotSpecified
+              ? "Preset:" + customName + " (Phoenix6-12)"
+              : "AutoDiscover:Phoenix6(CHASSIS_3)";
+      return new ResolvedProfile(profile, src, warnings);
+    }
+
     if (allTopics.contains("Phoenix6/Pigeon2-20/Yaw")
         || allTopics.contains("Phoenix6/Pigeon2-20/SupplyVoltage")
         || (allTopics.contains("Phoenix6/TalonFX-2/StatorCurrent")

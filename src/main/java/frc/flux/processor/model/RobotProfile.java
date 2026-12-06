@@ -151,14 +151,14 @@ public record RobotProfile(
   public static final RobotProfile CHASSIS_3 =
       new RobotProfile(
           "CHASSIS_3",
-          24,
+          12,
           0.0508,
           6.394736842105262,
           Map.of(
-              "FL", new CornerConfig("FL", 7, 8, 23),
-              "FR", new CornerConfig("FR", 1, 2, 20),
-              "BL", new CornerConfig("BL", 5, 6, 22),
-              "BR", new CornerConfig("BR", 3, 4, 21)),
+              "FL", new CornerConfig("FL", 5, 4, 3),
+              "FR", new CornerConfig("FR", 2, 1, 0),
+              "BL", new CornerConfig("BL", 11, 10, 9),
+              "BR", new CornerConfig("BR", 8, 7, 6)),
           List.of());
 
   /** Sentinel profile requesting automatic profile resolution via {@link RobotProfileResolver}. */
@@ -201,15 +201,17 @@ public record RobotProfile(
     fig.setActiveProfile(profile);
 
     int defaultPigeon =
-        ("CORAL".equalsIgnoreCase(profile) || "CHASSIS_3".equalsIgnoreCase(profile)) ? 24 : 20;
+        "CHASSIS_3".equalsIgnoreCase(profile)
+            ? CHASSIS_3.pigeonId()
+            : ("CORAL".equalsIgnoreCase(profile) ? CORAL.pigeonId() : FUEL.pigeonId());
     int pigeonId = getIntOrDefault(fig, "pigeonId", defaultPigeon);
     double wheelRadius = getDoubleOrDefault(fig, "wheelRadiusMeters", 0.0508);
     double gearRatio = getDoubleOrDefault(fig, "driveGearRatio", 6.394736842105262);
 
     Map<String, CornerConfig> defaultCorners =
-        ("CORAL".equalsIgnoreCase(profile) || "CHASSIS_3".equalsIgnoreCase(profile))
-            ? CORAL.corners()
-            : FUEL.corners();
+        "CHASSIS_3".equalsIgnoreCase(profile)
+            ? CHASSIS_3.corners()
+            : ("CORAL".equalsIgnoreCase(profile) ? CORAL.corners() : FUEL.corners());
     Map<String, int[]> swerveModuleIdsByCorner =
         RobotProfileFluxFigBinder.loadSwerveModuleIds(fig, profile);
     Map<String, CornerConfig> corners = new LinkedHashMap<>();

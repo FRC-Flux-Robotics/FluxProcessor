@@ -8,6 +8,8 @@ import frc.flux.processor.hoot.HootConverter;
 import frc.flux.processor.ingest.RunBundleReader;
 import frc.flux.processor.ingest.RunBundleReader.RunInputs;
 import frc.flux.processor.model.RobotProfile;
+import frc.flux.processor.model.RobotProfileResolver;
+import frc.flux.processor.model.RobotProfileResolver.ResolvedProfile;
 import frc.flux.processor.model.RunAnalysisReport;
 import frc.flux.processor.model.RunAnalysisReport.AudioRecordingRef;
 import frc.flux.processor.model.RunAnalysisReport.CornerSlipMetrics;
@@ -1091,6 +1093,53 @@ public final class FluxProcessorTest {
             && RobotProfile.fromPresetName("CHASSIS_3").corners().size() == 4,
         "Built-in 2027 presets must resolve 4 swerve corners without falling into an empty"
             + " profile");
+    RobotProfile c3 = RobotProfile.fromPresetName("CHASSIS_3");
+    assertTrue(
+        c3.pigeonId() == 12
+            && c3.corners().get("FL").driveMotorId() == 5
+            && c3.corners().get("FL").steerMotorId() == 4
+            && c3.corners().get("FL").cancoderId() == 3
+            && c3.corners().get("FR").driveMotorId() == 2
+            && c3.corners().get("FR").steerMotorId() == 1
+            && c3.corners().get("FR").cancoderId() == 0
+            && c3.corners().get("BL").driveMotorId() == 11
+            && c3.corners().get("BL").steerMotorId() == 10
+            && c3.corners().get("BL").cancoderId() == 9
+            && c3.corners().get("BR").driveMotorId() == 8
+            && c3.corners().get("BR").steerMotorId() == 7
+            && c3.corners().get("BR").cancoderId() == 6,
+        "CHASSIS_3 preset must match physical CAN IDs 0-12, got pigeon="
+            + c3.pigeonId()
+            + " corners="
+            + c3.corners());
+    Path chassis3RawLog = createTempDir("flux-chassis3-pigeon12").resolve("raw_hoot.wpilog");
+    try (Writer w = new Writer(chassis3RawLog, "Phoenix6")) {
+      int ePigeon = w.startEntry("Phoenix6/Pigeon2-12/Yaw", "double", "", 0L);
+      int eFrDrive = w.startEntry("Phoenix6/TalonFX-2/StatorCurrent", "double", "", 0L);
+      int eBlDrive = w.startEntry("Phoenix6/TalonFX-11/Velocity", "double", "", 0L);
+      w.appendDouble(ePigeon, 100_000L, 0.0);
+      w.appendDouble(eFrDrive, 100_000L, 12.0);
+      w.appendDouble(eBlDrive, 100_000L, 3.0);
+    }
+    ResolvedProfile c3Auto =
+        RobotProfileResolver.resolve(
+            RobotProfile.AUTO,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(FluxWpiLogCodec.read(chassis3RawLog)),
+            chassis3RawLog.getParent());
+    assertTrue(
+        "CHASSIS_3".equals(c3Auto.profile().robotName()) && c3Auto.profile().pigeonId() == 12,
+        "Raw Phoenix6 log with Pigeon2-12 + TalonFX-2/11 must resolve to CHASSIS_3 (not FUEL),"
+            + " got "
+            + c3Auto.profile().robotName()
+            + " pigeon="
+            + c3Auto.profile().pigeonId()
+            + " source="
+            + c3Auto.source());
 
     Path calRunDir = createTempDir("flux-cli-calsim-run");
     Files.copy(scratchLog, calRunDir.resolve("akit_2027.wpilog"));
