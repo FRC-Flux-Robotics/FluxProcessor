@@ -160,7 +160,10 @@ public final class ShopStressAndElevatorAnalyzer {
     }
 
     double cornerSpreadPct = LogSeries.maxAbsOrNaN(boxSpreadSeries, minTsUs, maxTsUs);
-    if (!Double.isFinite(cornerSpreadPct) && swerveCorners != null && !swerveCorners.isEmpty()) {
+    if (!Double.isFinite(cornerSpreadPct)
+        && swerveCorners != null
+        && !swerveCorners.isEmpty()
+        && swerveCorners.stream().allMatch(CornerMetrics::asymmetryEvaluated)) {
       double spread = 0.0;
       for (CornerMetrics c : swerveCorners) {
         spread = Math.max(spread, Math.abs(c.driveAsymmetryPct()));

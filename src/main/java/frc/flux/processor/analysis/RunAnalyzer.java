@@ -462,24 +462,45 @@ public final class RunAnalyzer {
         if ("PASS".equals(overallVerdict)) {
           overallVerdict = "WARN";
         }
-        String limitNote =
-            c.peakDriveStatorAmps() > SwerveSymmetryAnalyzer.DRIVE_STATOR_LIMIT_AMPS
-                ? String.format(
-                    Locale.US,
-                    " [exceeds %.0f A drive stator limit]",
-                    SwerveSymmetryAnalyzer.DRIVE_STATOR_LIMIT_AMPS)
-                : "";
-        alerts.add(
-            String.format(
-                Locale.US,
-                "Swerve corner %s (Drive ID %d) current asymmetry %+.1f%% vs. 4-corner median (mean"
-                    + " %.1f A, peak %.1f A)%s.",
-                c.corner(),
-                c.driveId(),
-                c.driveAsymmetryPct(),
-                c.meanDriveStatorAmps(),
-                c.peakDriveStatorAmps(),
-                limitNote));
+        boolean overLimit =
+            c.peakDriveStatorAmps() > SwerveSymmetryAnalyzer.DRIVE_STATOR_LIMIT_AMPS;
+        boolean asymFlagged =
+            c.asymmetryEvaluated()
+                && Math.abs(c.driveAsymmetryPct()) > SwerveSymmetryAnalyzer.ASYMMETRY_WARN_PCT;
+        if (asymFlagged) {
+          String limitNote =
+              overLimit
+                  ? String.format(
+                      Locale.US,
+                      " [exceeds %.0f A drive stator limit]",
+                      SwerveSymmetryAnalyzer.DRIVE_STATOR_LIMIT_AMPS)
+                  : "";
+          alerts.add(
+              String.format(
+                  Locale.US,
+                  "Swerve corner %s (Drive ID %d) straight-line current asymmetry %+.1f%% vs."
+                      + " 4-corner median (n=%d straight active samples, overall active mean %.1f"
+                      + " A, peak %.1f A)%s.",
+                  c.corner(),
+                  c.driveId(),
+                  c.driveAsymmetryPct(),
+                  c.asymmetrySampleCount(),
+                  c.meanDriveStatorAmps(),
+                  c.peakDriveStatorAmps(),
+                  limitNote));
+        } else {
+          alerts.add(
+              String.format(
+                  Locale.US,
+                  "Swerve corner %s (Drive ID %d) peak drive stator %.1f A exceeds %.0f A drive"
+                      + " stator limit (overall active mean %.1f A, n=%d straight active samples).",
+                  c.corner(),
+                  c.driveId(),
+                  c.peakDriveStatorAmps(),
+                  SwerveSymmetryAnalyzer.DRIVE_STATOR_LIMIT_AMPS,
+                  c.meanDriveStatorAmps(),
+                  c.asymmetrySampleCount()));
+        }
       }
     }
 
@@ -580,15 +601,30 @@ public final class RunAnalyzer {
           Double.isFinite(battery.estimatedRintMilliOhms())
               ? String.format(Locale.US, "%.1f mΩ", battery.estimatedRintMilliOhms())
               : "NO DATA";
+      String symmetryNote = "";
+      if (!swerveCorners.isEmpty()) {
+        int minSamples =
+            swerveCorners.stream().mapToInt(CornerMetrics::asymmetrySampleCount).min().orElse(0);
+        boolean evaluated = swerveCorners.stream().allMatch(CornerMetrics::asymmetryEvaluated);
+        symmetryNote =
+            evaluated
+                ? String.format(Locale.US, "; straight-line symmetry n=%d", minSamples)
+                : String.format(
+                    Locale.US,
+                    "; straight-line symmetry not evaluated: n=%d < %d samples",
+                    minSamples,
+                    SwerveSymmetryAnalyzer.MIN_STRAIGHT_ACTIVE_SAMPLES);
+      }
       alerts.add(
           String.format(
               Locale.US,
               "All %d swerve corners and %d mechanisms within nominal bounds (Min Battery %s, R_int"
-                  + " %s).",
+                  + " %s%s).",
               swerveCorners.size(),
               mechanisms.size(),
               minVStr,
-              rintStr));
+              rintStr,
+              symmetryNote));
     }
     return overallVerdict;
   }

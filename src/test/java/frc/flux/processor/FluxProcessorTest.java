@@ -208,6 +208,9 @@ public final class FluxProcessorTest {
       runTest(
           "testHootConverterWindowsPathAndNoTmpLookup",
           VisionSlamAndGatesTest::testHootConverterWindowsPathAndNoTmpLookup);
+      runTest(
+          "testUt02SwerveSymmetryGatesOnStraightDrivingAndSampleCount",
+          FluxProcessorTest::testUt02SwerveSymmetryGatesOnStraightDrivingAndSampleCount);
       System.out.println(
           "ALL FLUX PROCESSOR TESTS PASSED (" + testsPassed + "/" + testsExecuted + ")");
     } finally {
@@ -2293,6 +2296,218 @@ public final class FluxProcessorTest {
         "WARN".equals(canOnlyReport.overallVerdict()),
         "Expected overallVerdict=WARN for CAN utilization 64.5%, got "
             + canOnlyReport.overallVerdict());
+  }
+
+  public static void testUt02SwerveSymmetryGatesOnStraightDrivingAndSampleCount() throws Exception {
+    // 1) Turning run with strong left/right current split must NOT flag asymmetry.
+    RunAnalysisReport turning =
+        runSymmetryCase("turn", 40, new double[] {15, 35, 15, 35}, 1.2, true, false);
+    assertTrue(
+        "PASS".equals(turning.overallVerdict()),
+        "Turning run must stay PASS, got " + turning.overallVerdict() + " " + turning.keyAlerts());
+    assertTrue(
+        turning.swerveCorners().stream()
+            .allMatch(c -> !c.asymmetryEvaluated() && c.asymmetrySampleCount() == 0),
+        "Turning samples must be excluded from symmetry: " + turning.swerveCorners());
+    Path turnHtml = createTempDir("flux-ut02-html").resolve("report.html");
+    HtmlReportGenerator.writeRunReport(turning, turnHtml);
+    String turnHtmlText = Files.readString(turnHtml, StandardCharsets.UTF_8);
+    assertTrue(
+        turnHtmlText.contains("N/A (n=0)"),
+        "HTML report must print N/A (n=0) when symmetry is not evaluated");
+
+    // 2) Short straight burst (16 < 25 samples) must NOT flag asymmetry and must print count.
+    RunAnalysisReport shortBurst =
+        runSymmetryCase("short", 16, new double[] {15, 35, 25, 25}, 0.05, true, false);
+    assertTrue(
+        "PASS".equals(shortBurst.overallVerdict()),
+        "Short 16-sample burst must stay PASS, got " + shortBurst.keyAlerts());
+    assertTrue(
+        shortBurst.swerveCorners().stream()
+            .allMatch(c -> !c.asymmetryEvaluated() && c.asymmetrySampleCount() == 16),
+        "Expected 16 counted straight samples below gate: " + shortBurst.swerveCorners());
+    assertTrue(
+        shortBurst.keyAlerts().stream().anyMatch(a -> a.contains("n=16 < 25")),
+        "Summary alert must print sample count n=16 < 25: " + shortBurst.keyAlerts());
+
+    // 3) Disconnected gyro reporting 0.0 rad/s must NOT fake straight driving.
+    RunAnalysisReport disconnectedGyro =
+        runSymmetryCase("disc", 40, new double[] {40, 25, 25, 25}, 0.0, false, false);
+    assertTrue(
+        "PASS".equals(disconnectedGyro.overallVerdict())
+            && disconnectedGyro.swerveCorners().stream()
+                .allMatch(c -> !c.asymmetryEvaluated() && c.asymmetrySampleCount() == 0),
+        "Disconnected gyro must skip symmetry evaluation: " + disconnectedGyro.swerveCorners());
+
+    // 4) Straight-line +28% asymmetry (between 22% and 35%) over 30 samples must WARN with n=30.
+    RunAnalysisReport warnRep =
+        runSymmetryCase("warn", 30, new double[] {32, 25, 25, 25}, 0.05, true, false);
+    assertTrue(
+        "WARN".equals(warnRep.overallVerdict())
+            && "WARN".equals(warnRep.swerveCorners().get(0).status())
+            && warnRep.swerveCorners().get(0).asymmetryEvaluated()
+            && warnRep.swerveCorners().get(0).asymmetrySampleCount() == 30,
+        "Straight +28% FL asymmetry must WARN: " + warnRep.swerveCorners());
+    assertTrue(
+        warnRep.keyAlerts().stream().anyMatch(a -> a.contains("FL") && a.contains("n=30")),
+        "WARN alert must print FL and n=30: " + warnRep.keyAlerts());
+    Path warnHtml = createTempDir("flux-ut02-warn-html").resolve("report.html");
+    HtmlReportGenerator.writeRunReport(warnRep, warnHtml);
+    assertTrue(
+        Files.readString(warnHtml, StandardCharsets.UTF_8).contains("+28.0% (n=30)"),
+        "HTML report must print +28.0% (n=30)");
+
+    // 5) Straight-line +40% asymmetry (> 35%) and dead 0 A corner (-100%) must FAIL corner.
+    RunAnalysisReport failRep =
+        runSymmetryCase("fail", 30, new double[] {35, 25, 25, 25}, 0.02, true, false);
+    assertTrue(
+        "FAIL".equals(failRep.swerveCorners().get(0).status()),
+        "Straight +40% FL asymmetry must FAIL: " + failRep.swerveCorners());
+    RunAnalysisReport deadCorner =
+        runSymmetryCase("dead", 30, new double[] {0, 25, 25, 25}, 0.0, true, false);
+    assertTrue(
+        "FAIL".equals(deadCorner.swerveCorners().get(0).status())
+            && deadCorner.swerveCorners().get(0).asymmetrySampleCount() == 30,
+        "Dead 0 A corner during straight run must FAIL: " + deadCorner.swerveCorners());
+
+    // 6) Single-wheel pit check (1 active, 3 idle) must NOT trigger asymmetry.
+    RunAnalysisReport pitCheck =
+        runSymmetryCase("pit", 30, new double[] {25, 0, 0, 0}, 0.0, true, false);
+    assertTrue(
+        "PASS".equals(pitCheck.overallVerdict())
+            && pitCheck.swerveCorners().stream().allMatch(c -> c.asymmetrySampleCount() == 0),
+        "Single-wheel pit check must not count as 4-corner driving: " + pitCheck.swerveCorners());
+
+    // 7) Phoenix 6 Pigeon2 deg/s yaw rate: 60 deg/s excluded, 5 deg/s (0.087 rad/s) included.
+    RunAnalysisReport p6Turn =
+        runSymmetryCase("p6turn", 35, new double[] {15, 35, 15, 35}, 60.0, true, true);
+    assertTrue(
+        "PASS".equals(p6Turn.overallVerdict())
+            && p6Turn.swerveCorners().stream().allMatch(c -> c.asymmetrySampleCount() == 0),
+        "Pigeon2 60 deg/s turn must be excluded: " + p6Turn.swerveCorners());
+    RunAnalysisReport p6Straight =
+        runSymmetryCase("p6straight", 30, new double[] {32, 25, 25, 25}, 5.0, true, true);
+    assertTrue(
+        "WARN".equals(p6Straight.swerveCorners().get(0).status())
+            && p6Straight.swerveCorners().get(0).asymmetryEvaluated()
+            && p6Straight.swerveCorners().get(0).asymmetrySampleCount() == 30,
+        "Pigeon2 5 deg/s must convert to rad/s and evaluate straight: "
+            + p6Straight.swerveCorners());
+
+    // 8) AdvantageKit WPILOGWriter deduplication: constant 0 A dead corner, 0 rad/s yaw,
+    // Connected=true, and constant 25 A peers logged only on change must still evaluate via ZOH.
+    Path dedupDir = createTempDir("flux-ut02-dedup");
+    try (Writer w = new Writer(dedupDir.resolve("dedup.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int eConn = w.startEntry("/Drive/Gyro/Connected", "boolean", "", 0L);
+      int eYaw = w.startEntry("/Drive/Gyro/YawVelocityRadPerSec", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      w.appendBoolean(eConn, 0L, true);
+      w.appendDouble(eYaw, 0L, 0.0);
+      w.appendDouble(eVolt, 0L, 12.2);
+      w.appendDouble(eStator[0], 0L, 0.0);
+      w.appendBoolean(eEnable, 20_000L, true);
+      for (int m = 1; m < 4; m++) {
+        w.appendDouble(eStator[m], 20_000L, 25.0);
+        w.appendDouble(eStator[m], 620_000L, 0.0);
+      }
+      w.appendBoolean(eEnable, 620_000L, false);
+    }
+    RunAnalysisReport dedupRep = analyzeRun(dedupDir, RobotProfile.CHASSIS_3, false);
+    assertTrue(
+        "FAIL".equals(dedupRep.swerveCorners().get(0).status())
+            && dedupRep.swerveCorners().get(0).asymmetryEvaluated()
+            && dedupRep.swerveCorners().get(0).asymmetrySampleCount() == 30,
+        "Deduplicated dead 0 A corner must FAIL with n=30: " + dedupRep.swerveCorners());
+
+    // 9) Wrapped YawPositionRad across +/-pi at 0.10 rad/s stays straight; >60 A short burst warns
+    // on peak stator without claiming asymmetry.
+    Path wrapDir = createTempDir("flux-ut02-wrap");
+    try (Writer w = new Writer(wrapDir.resolve("wrap.wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int eYawPos = w.startEntry("/Drive/Gyro/YawPositionRad", "double", "", 0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      for (int i = 0; i <= 30; i++) {
+        long ts = i * 20_000L;
+        double yaw = Math.IEEEremainder(Math.PI - 0.03 + i * 0.002, 2.0 * Math.PI);
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.2);
+        w.appendDouble(eYawPos, ts, yaw);
+        w.appendDouble(eStator[0], ts, 32.0);
+        for (int m = 1; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, 25.0);
+        }
+      }
+    }
+    RunAnalysisReport wrapRep = analyzeRun(wrapDir, RobotProfile.CHASSIS_3, false);
+    assertTrue(
+        "WARN".equals(wrapRep.swerveCorners().get(0).status())
+            && wrapRep.swerveCorners().get(0).asymmetrySampleCount() == 30,
+        "Wrapped +/-pi yaw drift (0.10 rad/s) must count as straight (n=30): "
+            + wrapRep.swerveCorners());
+
+    RunAnalysisReport peakOnly =
+        runSymmetryCase("peak", 10, new double[] {65, 25, 25, 25}, 0.0, true, false);
+    assertTrue(
+        "WARN".equals(peakOnly.swerveCorners().get(0).status())
+            && !peakOnly.swerveCorners().get(0).asymmetryEvaluated()
+            && peakOnly.keyAlerts().stream()
+                .anyMatch(a -> a.contains("FL") && a.contains("65") && !a.contains("asymmetry")),
+        "Peak >60 A short burst must WARN on stator without claiming asymmetry: "
+            + peakOnly.keyAlerts());
+  }
+
+  private static RunAnalysisReport runSymmetryCase(
+      String label,
+      int samples,
+      double[] cornerAmps,
+      double yawRate,
+      boolean gyroConnected,
+      boolean usePigeonDegPerSec)
+      throws IOException {
+    Path dir = createTempDir("flux-ut02-" + label);
+    try (Writer w = new Writer(dir.resolve(label + ".wpilog"), "AdvantageKit")) {
+      int eEnable = w.startEntry("/DriverStation/Enabled", "boolean", "", 0L);
+      int eVolt = w.startEntry("/PowerDistribution/Voltage", "double", "", 0L);
+      int eConn =
+          usePigeonDegPerSec ? -1 : w.startEntry("/Drive/Gyro/Connected", "boolean", "", 0L);
+      int eYawRate =
+          w.startEntry(
+              usePigeonDegPerSec
+                  ? "Phoenix6/Pigeon2-12/AngularVelocityZWorld"
+                  : "/Drive/Gyro/YawVelocityRadPerSec",
+              "double",
+              "",
+              0L);
+      int[] eStator = new int[4];
+      for (int m = 0; m < 4; m++) {
+        eStator[m] =
+            w.startEntry("/Drive/Module" + m + "/DriveStatorCurrentAmps", "double", "", 0L);
+      }
+      for (int i = 1; i <= samples; i++) {
+        long ts = i * 20_000L;
+        w.appendBoolean(eEnable, ts, true);
+        w.appendDouble(eVolt, ts, 12.2);
+        if (eConn >= 0) {
+          w.appendBoolean(eConn, ts, gyroConnected);
+        }
+        w.appendDouble(eYawRate, ts, yawRate);
+        for (int m = 0; m < 4; m++) {
+          w.appendDouble(eStator[m], ts, cornerAmps[m]);
+        }
+      }
+    }
+    return analyzeRun(dir, RobotProfile.CHASSIS_3, false);
   }
 
   static void writeMinimalValidDrivetrainLog(Path logPath, boolean includeRichDiagnostics)

@@ -74,7 +74,9 @@ public record RunAnalysisReport(
       double meanSteerStatorAmps,
       double peakSteerStatorAmps,
       double driveAsymmetryPct,
-      String status) {}
+      String status,
+      int asymmetrySampleCount,
+      boolean asymmetryEvaluated) {}
 
   public record MechanismMetrics(
       String name,

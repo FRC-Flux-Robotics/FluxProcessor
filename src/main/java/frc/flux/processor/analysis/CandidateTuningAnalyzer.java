@@ -369,13 +369,21 @@ public final class CandidateTuningAnalyzer {
         }
         if ("FAIL".equals(c.status()) || "WARN".equals(c.status())) {
           warn = true;
+          String asymLabel =
+              c.asymmetryEvaluated()
+                  ? String.format(
+                      Locale.US,
+                      "asymmetry %+.1f%%, n=%d",
+                      c.driveAsymmetryPct(),
+                      c.asymmetrySampleCount())
+                  : String.format(Locale.US, "asymmetry N/A, n=%d", c.asymmetrySampleCount());
           reasons.add(
               String.format(
                   Locale.US,
-                  "Swerve corner %s flagged %s (asymmetry %+.1f%%, peak %.1f A).",
+                  "Swerve corner %s flagged %s (%s, peak %.1f A).",
                   c.corner(),
                   c.status(),
-                  c.driveAsymmetryPct(),
+                  asymLabel,
                   c.peakDriveStatorAmps()));
         }
       }

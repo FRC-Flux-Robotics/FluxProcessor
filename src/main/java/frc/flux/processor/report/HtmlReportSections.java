@@ -280,7 +280,11 @@ final class HtmlReportSections {
           .append(String.format(Locale.US, "%.1f A", c.meanSteerStatorAmps()))
           .append("</td>\n")
           .append("            <td>")
-          .append(String.format(Locale.US, "%+.1f%%", c.driveAsymmetryPct()))
+          .append(
+              c.asymmetryEvaluated()
+                  ? String.format(
+                      Locale.US, "%+.1f%% (n=%d)", c.driveAsymmetryPct(), c.asymmetrySampleCount())
+                  : String.format(Locale.US, "N/A (n=%d)", c.asymmetrySampleCount()))
           .append("</td>\n")
           .append("            <td><span class=\"pill ")
           .append(pill)
